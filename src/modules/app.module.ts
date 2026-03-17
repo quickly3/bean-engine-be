@@ -15,7 +15,6 @@ import { GraphService } from 'src/service/graph.service';
 import { CommandModule } from 'nestjs-command';
 import { SyncService } from 'src/service/sync.sevice';
 import { PromptsService } from 'src/service/ai/prompts.service';
-import { AiCommand } from 'src/commands/ai.command';
 import { ScheduleModule } from '@nestjs/schedule';
 import { SpiderController } from 'src/controller/spider.controller';
 import { DailyReportService } from 'src/service/dailyReport.service';
@@ -24,9 +23,6 @@ import { FeishuController } from 'src/controller/feishu.controller';
 import { HackerNewsService } from 'src/service/hackerNews.service';
 import { AiController } from 'src/controller/ai.controller';
 import { SpiderService } from 'src/service/spider/spider.service';
-import { SpiderCommand } from 'src/commands/spider.command';
-import { RssCommand } from 'src/commands/rss.command';
-import { GitCommand } from 'src/commands/git.command';
 import { GitService } from 'src/service/git.service';
 import { RssService } from 'src/service/rss/rss.service';
 import { AiToolService } from 'src/service/ai/aiTool.service';
@@ -77,10 +73,6 @@ import { BiliController } from 'src/controller/bili.controller';
     AuthorService,
     ArticleService,
     GraphService,
-    AiCommand,
-    RssCommand,
-    SpiderCommand,
-    GitCommand,
     SyncService,
     PromptsService,
     DailyReportService,
