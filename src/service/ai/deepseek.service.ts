@@ -15,8 +15,6 @@ export class DeepSeekService {
     const dsKey = this.configService.get<string>('deepseek.DS_KEY');
     const dsUrl = this.configService.get<string>('deepseek.DS_URL');
 
-    // const dsKey = this.configService.get<string>('ark.ARK_KEY');
-    // const dsUrl = this.configService.get<string>('ark.ARK_URL');
     this.openai = new OpenAI({
       baseURL: dsUrl,
       apiKey: dsKey,
