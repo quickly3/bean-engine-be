@@ -70,6 +70,7 @@ export default () => {
       chromiumExecutable: process.env.VIDEO_CHROMIUM_EXECUTABLE,
       headless: process.env.VIDEO_HEADLESS !== 'false',
       sceneDelayMs: parseInt(process.env.VIDEO_SCENE_DELAY_MS, 10) || 800,
+      concurrency: parseInt(process.env.VIDEO_CONCURRENCY, 10) || 4,
     },
     HTTPS_PROXY: process.env.HTTPS_PROXY,
   };
