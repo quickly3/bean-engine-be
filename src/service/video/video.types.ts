@@ -55,6 +55,8 @@ export interface SubtitleCue {
 export interface SceneAudio {
   sceneId: string;
   audioPath: string;
+  /** 相对工作目录的逐场景字幕文件（烧录用，时间轴相对场景起点） */
+  subtitlePath: string;
   /** 音频真实时长（秒） */
   duration: number;
   /** 按 narration 切分出的本场景字幕（相对场景起点） */

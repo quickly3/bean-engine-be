@@ -188,9 +188,18 @@ export class VideoAudioService {
         });
       }
 
+      // 逐场景字幕文件：烧录时按片段本地时间轴使用，避免全局时间轴累积漂移
+      const subtitlePath = `audio/${scene.id}.srt`;
+      fs.writeFileSync(
+        path.join(workdir, subtitlePath),
+        this.formatSrt(cues),
+        'utf-8',
+      );
+
       audios.push({
         sceneId: scene.id,
         audioPath: mediaPath,
+        subtitlePath,
         duration,
         cues,
       });
