@@ -12,6 +12,7 @@ import {
   VideoSource,
   VideoSourceItem,
 } from './video.types';
+import { HACKNEWS_CATEGORY } from 'src/enum/enum';
 
 const SCENE_TYPES: VideoSceneType[] = [
   'title',
@@ -37,8 +38,12 @@ export class VideoScriptService {
    * P1：取最近 limit 条有中文摘要的 HackNews
    */
   async fetchSource(limit = 20): Promise<VideoSource> {
+    // category:AI
     const rows = await this.prisma.hackNews.findMany({
-      where: { summary_cn: { not: null } },
+      where: {
+        summary_cn: { not: null },
+        category: HACKNEWS_CATEGORY.AI_APPLICATION,
+      },
       select: {
         id: true,
         title: true,

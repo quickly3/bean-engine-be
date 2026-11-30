@@ -2,9 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import * as path from 'path';
-import { chromium } from 'playwright';
+import { chromium, Page } from 'playwright';
 import { renderCoverHtml, renderSceneHtml } from './templates/scene.template';
-import { SceneFrame, VideoScript } from './video.types';
+import { SceneFrame, VideoScene, VideoScript } from './video.types';
 
 @Injectable()
 export class VideoFrameService {
@@ -13,9 +13,10 @@ export class VideoFrameService {
   constructor(private readonly configService: ConfigService) {}
 
   /**
-   * P4：逐场景渲染 1920×1080 截图。
-   * 默认有头模式（弹出浏览器窗口，逐场景可见，每张之间停顿便于观看）；
-   * 设置 VIDEO_HEADLESS=true 切回无头。
+   * P4：渲染 1920×1080 场景截图。
+   * 并发数 > 1 时同一浏览器开多个 Page 同时渲染；并发数 = 1 时逐张渲染，
+   * 并保留 sceneDelayMs 停顿便于观看。
+   * 通过 VIDEO_HEADLESS 控制是否有头。
    */
   async renderScenes(
     script: VideoScript,
@@ -26,34 +27,64 @@ export class VideoFrameService {
 
     const frames: SceneFrame[] = [];
     const browser = await this.launchBrowser();
+    const concurrency = this.configService.get<number>('video.concurrency') || 4;
+    const total = script.scenes.length;
+    const stageStart = Date.now();
 
     try {
-      const page = await browser.newPage({
-        viewport: { width: 1920, height: 1080 },
-        deviceScaleFactor: 1,
-      });
+      if (concurrency <= 1) {
+        // 逐张渲染模式：保留停顿便于观看
+        const page = await this.newPage(browser);
+        const delayMs = this.sceneDelayMs();
 
-      const delayMs = this.sceneDelayMs();
-      const total = script.scenes.length;
-      const stageStart = Date.now();
-
-      for (const [index, scene] of script.scenes.entries()) {
-        const html = renderSceneHtml(scene, script.date);
-        await page.setContent(html, { waitUntil: 'load' });
-        await page.evaluate(() => document.fonts.ready);
-
-        const framePath = path.join(framesDir, `${scene.id}.png`);
-        await page.screenshot({ path: framePath });
-        frames.push({ sceneId: scene.id, framePath });
-        this.logProgress(
-          `截图 ${index + 1}/${total}`,
-          `${scene.id}（${scene.type}）`,
-          stageStart,
+        for (const [index, scene] of script.scenes.entries()) {
+          await this.renderScenePage(page, scene, script.date, framesDir, frames);
+          this.logProgress(
+            `截图 ${index + 1}/${total}`,
+            `${scene.id}（${scene.type}）`,
+            stageStart,
+          );
+          if (delayMs > 0) {
+            await this.sleep(delayMs);
+          }
+        }
+        await page.close();
+      } else {
+        // 并发渲染模式：多个 Page 同时渲染不同场景
+        this.logger.log(
+          `开始截图：${total} 个场景，并发数 ${Math.min(concurrency, total)}`,
+        );
+        const pages = await Promise.all(
+          Array.from({ length: Math.min(concurrency, total) }, () =>
+            this.newPage(browser),
+          ),
         );
 
-        if (delayMs > 0) {
-          await this.sleep(delayMs);
-        }
+        let cursor = 0;
+        let done = 0;
+        await Promise.all(
+          pages.map(async (page) => {
+            while (cursor < total) {
+              const index = cursor++;
+              const scene = script.scenes[index];
+              await this.renderScenePage(
+                page,
+                scene,
+                script.date,
+                framesDir,
+                frames,
+              );
+              done++;
+              this.logProgress(
+                `截图 ${done}/${total}`,
+                `${scene.id}（${scene.type}）`,
+                stageStart,
+              );
+            }
+          }),
+        );
+
+        await Promise.all(pages.map((page) => page.close()));
       }
     } finally {
       await browser.close();
@@ -61,6 +92,29 @@ export class VideoFrameService {
 
     this.logger.log(`画面渲染完成：${frames.length} 张场景截图`);
     return frames;
+  }
+
+  private newPage(browser: Awaited<ReturnType<typeof chromium.launch>>) {
+    return browser.newPage({
+      viewport: { width: 1920, height: 1080 },
+      deviceScaleFactor: 1,
+    });
+  }
+
+  private async renderScenePage(
+    page: Page,
+    scene: VideoScene,
+    date: string,
+    framesDir: string,
+    frames: SceneFrame[],
+  ): Promise<void> {
+    const html = renderSceneHtml(scene, date);
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+
+    const framePath = path.join(framesDir, `${scene.id}.png`);
+    await page.screenshot({ path: framePath });
+    frames.push({ sceneId: scene.id, framePath });
   }
 
   /** 打印形如 [截图 4/12] s04（已耗时 32s） 的进度日志 */
