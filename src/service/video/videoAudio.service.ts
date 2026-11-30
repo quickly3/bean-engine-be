@@ -50,6 +50,50 @@ interface CueSegment {
   weight: number;
 }
 
+/** 一条字幕的时间边界 */
+interface CueTiming {
+  start: number;
+  end: number;
+}
+
+/** edge-tts WordBoundary 词级时间戳（秒） */
+interface WordTiming {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/**
+ * 通过 edge_tts Python API 合成音频并采集 WordBoundary 词级时间戳。
+ * 替代 CLI 方式，词级时间戳用于字幕精细对齐；
+ * 采集失败时由 TS 侧回退比例分配，不影响配音本身。
+ */
+const EDGE_TTS_SCRIPT = `
+import asyncio, json, sys
+import edge_tts
+
+async def main():
+    text_path, media_path, voice, rate, words_path = sys.argv[1:6]
+    with open(text_path, encoding="utf-8") as f:
+        text = f.read()
+    words = []
+    communicate = edge_tts.Communicate(text, voice, rate=rate, boundary="WordBoundary")
+    with open(media_path, "wb") as media:
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                media.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                words.append({
+                    "start": chunk["offset"] / 1e7,
+                    "end": (chunk["offset"] + chunk["duration"]) / 1e7,
+                    "text": chunk["text"],
+                })
+    with open(words_path, "w", encoding="utf-8") as f:
+        json.dump(words, f, ensure_ascii=False)
+
+asyncio.run(main())
+`;
+
 @Injectable()
 export class VideoAudioService {
   private readonly logger = new Logger(VideoAudioService.name);
@@ -123,10 +167,18 @@ export class VideoAudioService {
     for (const scene of script.scenes) {
       const mediaPath = path.join(audioDir, `${scene.id}.mp3`);
       const duration = await probeDuration(mediaPath);
-      const cues = this.buildCues(
-        this.pickSegments(scene, llmSegments),
-        duration,
+      const words = this.readWordTimeline(
+        `${mediaPath}.words.json`,
+        scene.narration,
       );
+      const segments = words
+        ? this.alignSegmentsToWords(
+            this.pickSegments(scene, llmSegments),
+            words,
+            scene.id,
+          )
+        : this.pickSegments(scene, llmSegments);
+      const cues = this.buildCues(segments, duration, words);
 
       for (const cue of cues) {
         globalCues.push({
@@ -199,10 +251,18 @@ export class VideoAudioService {
     rate: string,
   ): Promise<void> {
     const textPath = `${mediaPath}.txt`;
+    const wordsPath = `${mediaPath}.words.json`;
     fs.writeFileSync(textPath, text, 'utf-8');
 
     try {
-      await this.speakWithRetry(python, textPath, mediaPath, voice, rate);
+      await this.speakWithRetry(
+        python,
+        textPath,
+        mediaPath,
+        wordsPath,
+        voice,
+        rate,
+      );
     } catch (error) {
       this.logger.warn(
         `主音色 ${voice} 合成失败，改用备选音色 ${fallbackVoice}: ${this.errorMessage(error)}`,
@@ -211,6 +271,7 @@ export class VideoAudioService {
         python,
         textPath,
         mediaPath,
+        wordsPath,
         fallbackVoice,
         rate,
       );
@@ -221,20 +282,18 @@ export class VideoAudioService {
     python: string,
     textPath: string,
     mediaPath: string,
+    wordsPath: string,
     voice: string,
     rate: string,
   ): Promise<void> {
     const args = [
-      '-m',
-      'edge_tts',
-      '-f',
+      '-c',
+      EDGE_TTS_SCRIPT,
       textPath,
-      '-v',
-      voice,
-      `--rate=${rate}`,
-      '--write-media',
       mediaPath,
-      '--no-progress',
+      voice,
+      rate,
+      wordsPath,
     ];
 
     let lastError: unknown;
@@ -260,32 +319,219 @@ export class VideoAudioService {
   }
 
   /**
-   * 把切分好的字幕片段按时长加权分配时间轴（参考 Netflix 中文规范）：
-   * - 时长按字数加权分配（句末加成模拟停顿），并保证单条最短展示时长；
-   * - 末条对齐音频结尾，消除累积误差。
+   * 把切分好的字幕片段对齐到音频时间轴：
+   * - 有词级时间戳（WordBoundary）时逐字对齐，间隙（句间停顿）并入前一条保持字幕连续；
+   * - 缺失或校验失败时回退比例分配（字数加权 + 句末停顿加成 + 最短展示时长）。
    */
-  private buildCues(segments: CueSegment[], duration: number): SubtitleCue[] {
+  private buildCues(
+    segments: CueSegment[],
+    duration: number,
+    words: WordTiming[] | null,
+  ): SubtitleCue[] {
     if (!segments.length || duration <= 0) {
       return [];
     }
 
-    const durations = this.allocateDurations(
-      segments.map((seg) => seg.weight),
-      duration,
-    );
+    const timings = words
+      ? this.wordAlignedTimings(segments, duration, words)
+      : this.proportionalTimings(segments, duration);
 
     const cues: SubtitleCue[] = [];
-    let cursor = 0;
-    segments.forEach((seg, index) => {
-      const start = cursor;
-      const end = Math.min(duration, cursor + durations[index]);
-      cursor = end;
-      if (end > start) {
-        cues.push({ start, end, text: seg.text });
+    timings.forEach((timing, index) => {
+      const next = timings[index + 1];
+      const end = next ? Math.max(timing.end, next.start) : timing.end;
+      if (end > timing.start) {
+        cues.push({ start: timing.start, end, text: segments[index].text });
       }
     });
 
     return cues;
+  }
+
+  /** 词级对齐：按"去标点后逐字符对应"把每个片段映射到 WordBoundary 时间戳 */
+  private wordAlignedTimings(
+    segments: CueSegment[],
+    duration: number,
+    words: WordTiming[],
+  ): CueTiming[] {
+    // 每个规范化字符所属的词序号（词文本可能带标点，先剥掉）
+    const charWordIndex: number[] = [];
+    words.forEach((word, index) => {
+      const charCount = [...this.stripNonWord(word.text)].length;
+      for (let i = 0; i < charCount; i++) {
+        charWordIndex.push(index);
+      }
+    });
+
+    const timings: CueTiming[] = [];
+    let cursor = 0;
+    for (const seg of segments) {
+      const segChars = [...this.stripNonWord(seg.text)].length;
+      if (!segChars) {
+        continue;
+      }
+      const firstWord =
+        words[charWordIndex[Math.min(cursor, charWordIndex.length - 1)]];
+      const lastPos = Math.min(cursor + segChars, charWordIndex.length) - 1;
+      const lastWord = words[charWordIndex[lastPos]] ?? firstWord;
+      timings.push({
+        start: this.clampTime(firstWord.start, duration),
+        end: this.clampTime(lastWord.end, duration),
+      });
+      cursor += segChars;
+    }
+    return timings;
+  }
+
+  /** 比例分配兜底：按权重分配时长，末条对齐音频结尾 */
+  private proportionalTimings(
+    segments: CueSegment[],
+    duration: number,
+  ): CueTiming[] {
+    const durations = this.allocateDurations(
+      segments.map((seg) => seg.weight),
+      duration,
+    );
+    const timings: CueTiming[] = [];
+    let cursor = 0;
+    durations.forEach((d) => {
+      const end = Math.min(duration, cursor + d);
+      timings.push({ start: cursor, end });
+      cursor = end;
+    });
+    return timings;
+  }
+
+  private clampTime(value: number, duration: number): number {
+    return Math.min(Math.max(value, 0), duration);
+  }
+
+  /** 只保留文字与数字，用于字幕/词序列的逐字比对 */
+  private stripNonWord(value: string): string {
+    return value.replace(/[^\p{L}\p{N}]/gu, '');
+  }
+
+  /**
+   * 读取并校验词级时间戳：词序列去标点后必须与原文一致，
+   * 否则返回 null 走比例分配兜底。
+   */
+  private readWordTimeline(
+    wordsPath: string,
+    narration: string,
+  ): WordTiming[] | null {
+    if (!fs.existsSync(wordsPath)) {
+      return null;
+    }
+    try {
+      const words = JSON.parse(fs.readFileSync(wordsPath, 'utf-8')) as {
+        start?: unknown;
+        end?: unknown;
+        text?: unknown;
+      }[];
+      if (
+        !Array.isArray(words) ||
+        !words.length ||
+        words.some(
+          (word) =>
+            typeof word.start !== 'number' ||
+            typeof word.end !== 'number' ||
+            typeof word.text !== 'string',
+        )
+      ) {
+        return null;
+      }
+      if (
+        this.stripNonWord(words.map((word) => word.text).join('')) !==
+        this.stripNonWord(narration)
+      ) {
+        return null;
+      }
+      return words as WordTiming[];
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 用 WordBoundary 的权威分词修正片段边界：
+   * 若某片段边界落在词中间（AI 切分或规则兜底都可能发生），
+   * 把该词整体归并到前一条字幕，保证字幕翻页永不拆词。
+   */
+  private alignSegmentsToWords(
+    segments: CueSegment[],
+    words: WordTiming[],
+    sceneId: string,
+  ): CueSegment[] {
+    const text = segments.map((seg) => seg.text).join('');
+
+    // 规范化字符序列 + 每个字符后紧跟的标点/空格（用于重建片段文本）
+    const chars: string[] = [];
+    const after: string[] = [];
+    let pending = '';
+    for (const ch of [...text]) {
+      if (/[\p{L}\p{N}]/u.test(ch)) {
+        chars.push(ch);
+        after.push(pending);
+        pending = '';
+      } else {
+        pending += ch;
+      }
+    }
+    if (chars.length) {
+      after[after.length - 1] += pending;
+    }
+
+    // 每个规范化字符所属的词序号
+    const charWordIndex: number[] = [];
+    words.forEach((word, index) => {
+      const count = [...this.stripNonWord(word.text)].length;
+      for (let i = 0; i < count; i++) {
+        charWordIndex.push(index);
+      }
+    });
+
+    // 边界吸附：落在词中间的边界向前推进到该词结束（整词归并到前一条）
+    const boundaries: number[] = [0];
+    let cursor = 0;
+    let fixed = 0;
+    for (const seg of segments) {
+      cursor += [...this.stripNonWord(seg.text)].length;
+      const raw = Math.min(cursor, chars.length);
+      let p = raw;
+      while (p > 0 && p < chars.length && charWordIndex[p] === charWordIndex[p - 1]) {
+        p++;
+      }
+      if (p !== raw && raw > 0 && raw < chars.length) {
+        fixed++;
+      }
+      boundaries.push(p);
+    }
+
+    // 吸附后可能出现重复边界（片段被并空），去重并保持递增
+    const adjusted = boundaries.filter(
+      (b, i) => i === 0 || (b > boundaries[i - 1] && b <= chars.length),
+    );
+    if (fixed > 0) {
+      this.logger.log(`场景 ${sceneId} 修正 ${fixed} 处词语断开的字幕边界`);
+    }
+
+    const result: CueSegment[] = [];
+    for (let i = 0; i < adjusted.length - 1; i++) {
+      const start = adjusted[i];
+      const end = adjusted[i + 1];
+      if (end <= start) {
+        continue;
+      }
+      const segText = (chars.slice(start, end).join('') + (after[end - 1] ?? '')).trim();
+      if (!segText) {
+        continue;
+      }
+      result.push({
+        text: segText,
+        weight: this.segmentWeight(segText, /[!?…]$/.test(segText)),
+      });
+    }
+    return result;
   }
 
   /** 优先使用 AI 切分结果，校验不通过或缺失时回退规则切分 */
