@@ -48,6 +48,7 @@ script/py/**/*.csv
 script/py/**/*.ncm
 
 **/output/*
+/.browsers
 
 
 /generated/prisma

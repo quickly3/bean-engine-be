@@ -2,6 +2,7 @@ import { Command, CommandRunner, Option } from 'nest-commander';
 import { HackerNewsService } from 'src/service/hackerNews.service';
 import { HacknewsAgentService } from 'src/service/agent/hacknewsAgent.service';
 import { HackNewsSummaryQueueService } from 'src/service/hacknewsSummaryQueue.service';
+import { HackNewsSummaryBatchService } from 'src/service/hacknews/hackNewsSummaryBatch.service';
 import { exit } from 'process';
 
 @Command({
@@ -14,6 +15,7 @@ export class HacknewsCommand extends CommandRunner {
     private readonly hackerNewsService: HackerNewsService,
     private readonly hacknewsAgentService: HacknewsAgentService,
     private readonly hackNewsSummaryQueueService: HackNewsSummaryQueueService,
+    private readonly hackNewsSummaryBatchService: HackNewsSummaryBatchService,
   ) {
     super();
   }
@@ -51,6 +53,10 @@ export class HacknewsCommand extends CommandRunner {
         // npm run cli -- hacknews -- -c summarizeEnqueue --id 12345678
         case 'summarizeEnqueue':
           await this.summarizeEnqueue(options.id);
+          break;
+        // yarn cli hacknews -c summarizeLatestAi
+        case 'summarizeLatestAi':
+          await this.summarizeLatestAi();
           break;
         // npm run cli -- hacknews -- -c summarizeWorker
         case 'summarizeWorker':
@@ -144,6 +150,7 @@ export class HacknewsCommand extends CommandRunner {
     console.log(
       '  npm run cli -- hacknews -- -c summarizeEnqueue --id 12345678',
     );
+    console.log('  yarn cli hacknews -c summarizeLatestAi');
     console.log('  npm run cli -- hacknews -- -c summarizeWorker');
     console.log('  npm run cli -- hacknews -- -c backfillDomain');
   }
@@ -179,6 +186,10 @@ export class HacknewsCommand extends CommandRunner {
         name: 'summarizeEnqueue',
         description:
           '把指定 HackerNews 记录的摘要任务写入队列，可通过 --id 指定记录 ID',
+      },
+      {
+        name: 'summarizeLatestAi',
+        description: '把最近 20 条 AI 类 HackerNews 新闻的摘要任务批量入队',
       },
       {
         name: 'summarizeWorker',
@@ -234,6 +245,17 @@ export class HacknewsCommand extends CommandRunner {
 
     const job = await this.hackNewsSummaryQueueService.enqueue(hackNewsId);
     console.log(`任务已入队: job=${job.id}, hackNewsId=${job.hackNewsId}`);
+  }
+
+  /**
+   * 把最近 20 条 AI 类 HackerNews 新闻的摘要任务批量入队
+   */
+  private async summarizeLatestAi() {
+    const result = await this.hackNewsSummaryBatchService.enqueueLatestAiNews();
+    console.log(`AI 类新闻摘要任务入队完成，共 ${result.total} 条`);
+    for (const job of result.jobs) {
+      console.log(`  job=${job.id}, hackNewsId=${job.hackNewsId}`);
+    }
   }
 
   /**
