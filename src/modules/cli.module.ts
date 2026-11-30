@@ -35,6 +35,13 @@ import { ArkAiService } from 'src/service/ai/arkAi.service';
 import { FeishuCommand } from 'src/commands/feishu.command';
 import { HacknewsAgentService } from 'src/service/agent/hacknewsAgent.service';
 import { HackNewsSummaryQueueService } from 'src/service/hacknewsSummaryQueue.service';
+import { HackNewsSummaryBatchService } from 'src/service/hacknews/hackNewsSummaryBatch.service';
+import { VideoDailyCommand } from 'src/commands/video.command';
+import { VideoPipelineService } from 'src/service/video/videoPipeline.service';
+import { VideoScriptService } from 'src/service/video/videoScript.service';
+import { VideoAudioService } from 'src/service/video/videoAudio.service';
+import { VideoFrameService } from 'src/service/video/videoFrame.service';
+import { VideoComposeService } from 'src/service/video/videoCompose.service';
 import { AuthModule } from './auth.module';
 import { UserCommand } from 'src/commands/user.command';
 
@@ -89,6 +96,13 @@ import { UserCommand } from 'src/commands/user.command';
     FeishuCommand,
     HacknewsAgentService,
     HackNewsSummaryQueueService,
+    HackNewsSummaryBatchService,
+    VideoDailyCommand,
+    VideoPipelineService,
+    VideoScriptService,
+    VideoAudioService,
+    VideoFrameService,
+    VideoComposeService,
     UserCommand,
   ],
 })

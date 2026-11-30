@@ -7,7 +7,7 @@ description: 创建 CLI 命令
 
 ## 适用场景
 
-- 需要新增一个可通过 `npm run cli` 执行的命令行任务
+- 需要新增一个可通过 `yarn cli` 执行的命令行任务
 - 需要为现有命令组添加新的子命令
 - 需要创建独立的一次性命令（如数据迁移、同步脚本）
 
@@ -40,7 +40,7 @@ import { XxxService } from 'src/service/xxx.service';
 @Command({
   name: 'xxx',
   description:
-    'xxx 相关命令入口。使用 `npm run cli -- xxx --help` 查看帮助，使用 `npm run cli -- xxx -c <command>` 执行具体子命令。',
+    'xxx 相关命令入口。使用 `yarn cli xxx --help` 查看帮助，使用 `yarn cli xxx -c <command>` 执行具体子命令。',
 })
 export class XxxCommand extends CommandRunner {
   constructor(
@@ -58,11 +58,11 @@ export class XxxCommand extends CommandRunner {
     }
 
     switch (options.command) {
-      // npm run cli -- xxx -- -c sub1
+      // yarn cli xxx -c sub1
       case 'sub1':
         await this.sub1();
         break;
-      // npm run cli -- xxx -- -c sub2
+      // yarn cli xxx -c sub2
       case 'sub2':
         await this.sub2();
         break;
@@ -83,8 +83,7 @@ export class XxxCommand extends CommandRunner {
 
   private printRuntimeGuide() {
     console.log('XxxCommand 运行说明:');
-    console.log('for linux npm run cli xxx -- -c <command>');
-    console.log('for windows  npm run cli -- xxx -- -c <command>');
+    console.log('yarn cli xxx -c <command>');
     console.log('');
     console.log('可用子命令:');
 
@@ -94,7 +93,7 @@ export class XxxCommand extends CommandRunner {
 
     console.log('');
     console.log('示例:');
-    console.log('  npm run cli -- xxx -- -c sub1');
+    console.log('  yarn cli xxx -c sub1');
   }
 
   private getCommandDescriptions() {
@@ -154,7 +153,7 @@ export class XxxCommand extends CommandRunner {
    - 继承 `CommandRunner`，实现 `run()` 方法
    - 通过构造函数注入所需的 service
    - 如果需要子命令，添加 `@Option()` 装饰器、`switch/case` 分发、`printRuntimeGuide()` 和 `getCommandDescriptions()`
-   - **每个子命令的 `case` 上方必须添加一行命令示例注释**，格式为 Windows 执行格式 `// npm run cli -- {name} -- -c {subcommand} [必要参数]`，方便快速复制运行
+   - **每个子命令的 `case` 上方必须添加一行命令示例注释**，格式为 `// yarn cli {name} -c {subcommand} [必要参数]`，方便快速复制运行
 
 3. **确保 service 已就绪**
    - 命令调用的 service 方法必须已存在或同步创建
@@ -168,8 +167,8 @@ export class XxxCommand extends CommandRunner {
 
 5. **最小验证**
    - 编译通过，无新增类型错误
-   - 命令可通过 `npm run cli -- {name} --help` 查看帮助
-   - 子命令可通过 `npm run cli -- {name} -- -c {subcommand}` 执行
+   - 命令可通过 `yarn cli {name} --help` 查看帮助
+   - 子命令可通过 `yarn cli {name} -c {subcommand}` 执行
 
 ## 输出要求（完成定义）
 

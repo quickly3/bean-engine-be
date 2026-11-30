@@ -1,0 +1,193 @@
+import { Injectable, Logger } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import { hasAudioStream, probeDuration, runFfmpeg } from './utils/ffmpeg.util';
+import {
+  SCENE_PADDING_SECONDS,
+  SUBTITLE_FILE_NAME,
+  SceneAudio,
+  SceneFrame,
+  VideoScript,
+} from './video.types';
+
+const FPS = 30;
+// ffmpeg subtitles 滤镜的 ASS 坐标系默认为 384x288，FontSize 会按 3.75 倍缩放到 1080p
+// FontSize=18 实际约 67px；WrapStyle=2 禁止自动换行，配合单条 16 字上限保证字幕永远单行
+const SUBTITLE_STYLE =
+  'FontName=Microsoft YaHei,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=1,Shadow=0,Alignment=2,MarginV=16,WrapStyle=2';
+
+export interface ComposeResult {
+  videoPath: string;
+  duration: number;
+}
+
+@Injectable()
+export class VideoComposeService {
+  private readonly logger = new Logger(VideoComposeService.name);
+
+  /**
+   * P5/P6：逐场景合成片段 → 拼接 → 烧字幕 → 质检
+   */
+  async compose(
+    script: VideoScript,
+    frames: SceneFrame[],
+    audios: SceneAudio[],
+    workdir: string,
+  ): Promise<ComposeResult> {
+    const segDir = path.join(workdir, 'segs');
+    fs.mkdirSync(segDir, { recursive: true });
+
+    const frameMap = new Map(frames.map((frame) => [frame.sceneId, frame]));
+    const audioMap = new Map(audios.map((audio) => [audio.sceneId, audio]));
+    const concatLines: string[] = [];
+    const total = script.scenes.length;
+    const stageStart = Date.now();
+
+    for (const [index, scene] of script.scenes.entries()) {
+      const frame = frameMap.get(scene.id);
+      const audio = audioMap.get(scene.id);
+      if (!frame || !audio) {
+        throw new Error(`场景 ${scene.id} 缺少画面或配音产物`);
+      }
+
+      const duration = audio.duration + SCENE_PADDING_SECONDS;
+      const segmentName = `segs/${scene.id}.mp4`;
+
+      this.logProgress(
+        `片段合成 ${index + 1}/${total}`,
+        `${scene.id}（${duration.toFixed(2)}s）`,
+        stageStart,
+      );
+      await runFfmpeg(
+        [
+          '-loop',
+          '1',
+          '-framerate',
+          String(FPS),
+          '-i',
+          `frames/${scene.id}.png`,
+          '-i',
+          `audio/${scene.id}.mp3`,
+          '-vf',
+          'scale=1920:1080,format=yuv420p',
+          '-map',
+          '0:v',
+          '-map',
+          '1:a',
+          '-t',
+          duration.toFixed(3),
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '20',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-ar',
+          '48000',
+          '-ac',
+          '2',
+          segmentName,
+        ],
+        { cwd: workdir },
+      );
+
+      concatLines.push(`file '${segmentName}'`);
+    }
+
+    fs.writeFileSync(
+      path.join(workdir, 'concat.txt'),
+      concatLines.join('\n') + '\n',
+      'utf-8',
+    );
+
+    this.logProgress('拼接', `${total} 个片段合并`, stageStart);
+    await runFfmpeg(
+      [
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        'concat.txt',
+        '-c',
+        'copy',
+        'merged.mp4',
+      ],
+      { cwd: workdir },
+    );
+
+    const outputName = `daily-report-${script.date}.mp4`;
+    this.logProgress('成片', '烧字幕 + 统一响度', stageStart);
+    await runFfmpeg(
+      [
+        '-i',
+        'merged.mp4',
+        '-vf',
+        `subtitles=${SUBTITLE_FILE_NAME}:force_style='${SUBTITLE_STYLE}'`,
+        '-af',
+        'loudnorm=I=-16:TP=-1.5:LRA=11',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '20',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '48000',
+        '-movflags',
+        '+faststart',
+        outputName,
+      ],
+      { cwd: workdir },
+    );
+
+    const videoPath = path.join(workdir, outputName);
+    const duration = await this.qualityCheck(videoPath);
+    this.logProgress('质检', `时长 ${duration.toFixed(1)}s`, stageStart);
+
+    return { videoPath, duration };
+  }
+
+  /** 打印形如 [片段合成 5/12] s05（已耗时 1m03s） 的进度日志 */
+  private logProgress(label: string, detail: string, stageStart: number) {
+    const seconds = Math.floor((Date.now() - stageStart) / 1000);
+    const timeText =
+      seconds < 60
+        ? `${seconds}s`
+        : `${Math.floor(seconds / 60)}m${seconds % 60}s`;
+    this.logger.log(`[${label}] ${detail}（已耗时 ${timeText}）`);
+  }
+
+  private async qualityCheck(videoPath: string): Promise<number> {
+    if (!fs.existsSync(videoPath)) {
+      throw new Error(`成品不存在: ${videoPath}`);
+    }
+
+    const duration = await probeDuration(videoPath);
+    if (!(await hasAudioStream(videoPath))) {
+      throw new Error('成品缺少音频流');
+    }
+    if (duration < 30) {
+      throw new Error(`成片过短: ${duration.toFixed(1)}s`);
+    }
+
+    if (duration < 210 || duration > 360) {
+      this.logger.warn(
+        `成片时长 ${duration.toFixed(1)}s 不在 3.5~6 分钟目标区间内`,
+      );
+    }
+
+    this.logger.log(`质检通过：${duration.toFixed(1)}s`);
+    return duration;
+  }
+}

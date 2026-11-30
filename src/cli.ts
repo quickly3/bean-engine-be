@@ -3,7 +3,7 @@ import { CliModule } from './modules/cli.module';
 
 async function bootstrap() {
   try {
-    await CommandFactory.run(CliModule, ['warn', 'error']);
+    await CommandFactory.run(CliModule, ['log', 'warn', 'error']);
   } catch (err) {
     console.error('CLI 启动失败:', err);
     process.exit(1);

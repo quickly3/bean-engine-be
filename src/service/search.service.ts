@@ -117,7 +117,6 @@ export class SearchService {
     queryBuilder.setOrderBy(orders);
 
     const resp = await queryBuilder.search();
-    console.log('resp', resp);
 
     const { data } = resp;
     if (data.length > 0) {
@@ -677,7 +676,7 @@ export class SearchService {
   }
 
   async getHackerNews(payload) {
-    const { page, size, category, searchKeyword, level } = payload;
+    const { page, size, category, searchKeyword, level, hasSummary } = payload;
     const take = size || 20;
     const skip = (page - 1) * take;
 
@@ -704,6 +703,10 @@ export class SearchService {
     }
     if (level) {
       where.level = level;
+    }
+    // 只看有中文摘要的记录：summary_cn 既不为 null 也不为空字符串
+    if (hasSummary) {
+      where.AND = [{ summary_cn: { not: null } }, { summary_cn: { not: '' } }];
     }
 
     const total = await this.prismaService.hackNews.count({

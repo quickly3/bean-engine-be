@@ -62,6 +62,15 @@ export default () => {
       secret: process.env.JWT_SECRET || 'bean-engine-jwt-secret',
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
     },
+    video: {
+      python: process.env.VIDEO_PYTHON || 'python',
+      voice: process.env.VIDEO_VOICE || 'zh-CN-YunxiNeural',
+      fallbackVoice: process.env.VIDEO_FALLBACK_VOICE || 'zh-CN-XiaoxiaoNeural',
+      rate: process.env.VIDEO_TTS_RATE || '+8%',
+      chromiumExecutable: process.env.VIDEO_CHROMIUM_EXECUTABLE,
+      headless: process.env.VIDEO_HEADLESS !== 'false',
+      sceneDelayMs: parseInt(process.env.VIDEO_SCENE_DELAY_MS, 10) || 800,
+    },
     HTTPS_PROXY: process.env.HTTPS_PROXY,
   };
 };
