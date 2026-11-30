@@ -4,7 +4,6 @@ import * as path from 'path';
 import { hasAudioStream, probeDuration, runFfmpeg } from './utils/ffmpeg.util';
 import {
   SCENE_PADDING_SECONDS,
-  SUBTITLE_FILE_NAME,
   SceneAudio,
   SceneFrame,
   VideoScript,
@@ -26,7 +25,7 @@ export class VideoComposeService {
   private readonly logger = new Logger(VideoComposeService.name);
 
   /**
-   * P5/P6：逐场景合成片段 → 拼接 → 烧字幕 → 质检
+   * P5/P6：逐场景合成片段（含本地字幕烧录）→ 拼接 → 统一响度 → 质检
    */
   async compose(
     script: VideoScript,
@@ -58,6 +57,8 @@ export class VideoComposeService {
         `${scene.id}（${duration.toFixed(2)}s）`,
         stageStart,
       );
+      // 字幕按场景本地时间轴逐片段烧录（词级时间戳相对片段起点），杜绝拼接后的累积漂移；
+      // apad 把音频补齐到片段时长，保证音视频流等长，后续场景语音不会提前于画面
       await runFfmpeg(
         [
           '-loop',
@@ -69,7 +70,9 @@ export class VideoComposeService {
           '-i',
           `audio/${scene.id}.mp3`,
           '-vf',
-          'scale=1920:1080,format=yuv420p',
+          `scale=1920:1080,format=yuv420p,subtitles=${audio.subtitlePath}:force_style='${SUBTITLE_STYLE}'`,
+          '-af',
+          'apad',
           '-map',
           '0:v',
           '-map',
@@ -121,23 +124,15 @@ export class VideoComposeService {
     );
 
     const outputName = `daily-report-${script.date}.mp4`;
-    this.logProgress('成片', '烧字幕 + 统一响度', stageStart);
+    this.logProgress('成片', '统一响度', stageStart);
     await runFfmpeg(
       [
         '-i',
         'merged.mp4',
-        '-vf',
-        `subtitles=${SUBTITLE_FILE_NAME}:force_style='${SUBTITLE_STYLE}'`,
         '-af',
         'loudnorm=I=-16:TP=-1.5:LRA=11',
         '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '20',
-        '-pix_fmt',
-        'yuv420p',
+        'copy',
         '-c:a',
         'aac',
         '-b:a',
