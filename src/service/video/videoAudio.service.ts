@@ -10,6 +10,7 @@ import { probeDuration } from './utils/ffmpeg.util';
 import {
   SCENE_PADDING_SECONDS,
   SUBTITLE_FILE_NAME,
+  SUBTITLE_TEXT_FILE_NAME,
   SceneAudio,
   SubtitleCue,
   VideoScene,
@@ -236,13 +237,13 @@ export class VideoAudioService {
           `场景 ${scene.id} 词级时间戳缺失或校验未通过，字幕回退比例分配`,
         );
       }
+
+      const _segments = this.pickSegments(scene, llmSegments);
+
       const segments = words
-        ? this.alignSegmentsToWords(
-            this.pickSegments(scene, llmSegments),
-            words,
-            scene.id,
-          )
-        : this.pickSegments(scene, llmSegments);
+        ? this.alignSegmentsToWords(_segments, words, scene.id)
+        : _segments;
+
       const cues = this.buildCues(segments, duration, words, cueTailSeconds);
       const maxCps = cues.length
         ? Math.max(...cues.map((cue) => this.cueCps(cue)))
@@ -291,6 +292,12 @@ export class VideoAudioService {
     fs.writeFileSync(
       path.join(workdir, SUBTITLE_FILE_NAME),
       this.formatSrt(globalCues),
+      'utf-8',
+    );
+    // 纯文本副本：一行一条字幕，便于与 SRT 并排比对文本与切分
+    fs.writeFileSync(
+      path.join(workdir, SUBTITLE_TEXT_FILE_NAME),
+      this.formatCueText(globalCues),
       'utf-8',
     );
     this.logger.log(
@@ -702,7 +709,7 @@ export class VideoAudioService {
     const resp = await this.deepSeekService.chatWithSystem({
       system: '你是严谨的中文视频字幕编辑，只输出合法 JSON。',
       message: `${VIDEO_SUBTITLE_SEGMENT_PROMPT}${JSON.stringify(payload)}`,
-      type: 'pro',
+      type: 'flash',
     });
 
     const cleaned = resp
@@ -1230,6 +1237,16 @@ export class VideoAudioService {
         const end = this.formatSrtTime(cue.end);
         return `${index + 1}\n${start} --> ${end}\n${cue.text}\n`;
       })
+      .join('\n');
+  }
+
+  /** 纯文本字幕：一行一条（序号 + 时间轴 + 文本），便于与 SRT 逐行对比 */
+  private formatCueText(cues: SubtitleCue[]): string {
+    return cues
+      .map(
+        (cue, index) =>
+          `${index + 1}. ${this.formatSrtTime(cue.start)} --> ${this.formatSrtTime(cue.end)}  ${cue.text}`,
+      )
       .join('\n');
   }
 

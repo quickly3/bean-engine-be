@@ -84,3 +84,6 @@ export const SCENE_PADDING_SECONDS = 0.3;
 
 /** 全局字幕文件名（位于视频工作目录） */
 export const SUBTITLE_FILE_NAME = 'subtitles.srt';
+
+/** 全局字幕纯文本文件名（与 subtitles.srt 同源，便于逐行对比） */
+export const SUBTITLE_TEXT_FILE_NAME = 'subtitles.txt';

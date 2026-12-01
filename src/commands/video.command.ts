@@ -32,19 +32,27 @@ export class VideoDailyCommand extends CommandRunner {
           await this.videoStageService.buildScript(options?.date);
           break;
         // yarn cli video:daily -c segment [--date 2026-12-01] [--scene s01]
+        // yarn cli video:daily -c segment -s s01
         case 'segment':
           await this.videoStageService.debugSegmentation(
             options?.date,
             options?.scene,
           );
           break;
-        // yarn cli video:daily -c audio [--date 2026-12-01]
+        // yarn cli video:daily -c audio [--date 2026-12-01] [--scene s01]
+        // yarn cli video:daily -c audio -s s01
         case 'audio':
-          await this.videoStageService.synthesize(options?.date);
+          await this.videoStageService.synthesize(
+            options?.date,
+            options?.scene,
+          );
           break;
-        // yarn cli video:daily -c frames [--date 2026-12-01]
+        // yarn cli video:daily -c frames [--date 2026-12-01] [--scene s01]
         case 'frames':
-          await this.videoStageService.renderFrames(options?.date);
+          await this.videoStageService.renderFrames(
+            options?.date,
+            options?.scene,
+          );
           break;
         // yarn cli video:daily -c cover [--date 2026-12-01]
         case 'cover':
@@ -85,8 +93,9 @@ export class VideoDailyCommand extends CommandRunner {
   }
 
   @Option({
-    flags: '--scene [scene]',
-    description: '仅处理指定场景 ID（用于 segment 子命令），例如 s01',
+    flags: '-s, --scene [scene]',
+    description:
+      '仅处理指定场景 ID（用于 segment/audio/frames 子命令），例如 s01',
   })
   getScene(val: string): string {
     return val;
@@ -115,7 +124,13 @@ export class VideoDailyCommand extends CommandRunner {
       '  yarn cli video:daily -c segment --date 2026-12-01 --scene s01',
     );
     console.log('  yarn cli video:daily -c audio --date 2026-12-01');
+    console.log(
+      '  yarn cli video:daily -c audio --date 2026-12-01 --scene s01',
+    );
     console.log('  yarn cli video:daily -c frames --date 2026-12-01');
+    console.log(
+      '  yarn cli video:daily -c frames --date 2026-12-01 --scene s01',
+    );
     console.log('  yarn cli video:daily -c cover --date 2026-12-01');
     console.log('  yarn cli video:daily -c compose --date 2026-12-01');
     console.log('  yarn cli video:daily -c all --date 2026-12-01');
@@ -143,11 +158,13 @@ export class VideoDailyCommand extends CommandRunner {
       },
       {
         name: 'audio',
-        description: 'P3 配音与字幕：生成 audio/*.mp3 与逐场景 audio/*.srt',
+        description:
+          'P3 配音与字幕：生成 audio/*.mp3 与逐场景 audio/*.srt，可通过 --scene 只处理指定场景',
       },
       {
         name: 'frames',
-        description: 'P4 画面截图：渲染 frames/*.png 场景画面',
+        description:
+          'P4 画面截图：渲染 frames/*.png 场景画面，可通过 --scene 只处理指定场景',
       },
       {
         name: 'cover',
