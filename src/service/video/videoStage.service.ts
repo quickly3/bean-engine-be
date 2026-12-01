@@ -8,7 +8,13 @@ import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
 import { VideoComposeService } from './videoCompose.service';
 import { probeDuration } from './utils/ffmpeg.util';
-import { SceneAudio, SceneFrame, VideoScript } from './video.types';
+import {
+  SceneAudio,
+  SceneFrame,
+  SUBTITLE_FILE_NAME,
+  SUBTITLE_TEXT_FILE_NAME,
+  VideoScript,
+} from './video.types';
 
 /**
  * 分阶段调试执行服务。
@@ -110,9 +116,12 @@ export class VideoStageService {
   }
 
   /** P3 配音与字幕：生成 audio/*.mp3 与 audio/*.srt */
-  async synthesize(date?: string): Promise<void> {
+  async synthesize(date?: string, sceneId?: string): Promise<void> {
     const { day, workdir } = this.prepareWorkdir(date);
-    const script = await this.loadOrBuildScript(day, workdir);
+    const script = this.pickScenes(
+      await this.loadOrBuildScript(day, workdir),
+      sceneId,
+    );
     const audios = await this.audioService.synthesize(script, workdir);
 
     console.log(`\n配音完成：${audios.length} 个场景`);
@@ -123,12 +132,17 @@ export class VideoStageService {
         } 条字幕`,
       );
     }
+    console.log(`\n字幕文件: ${path.join(workdir, SUBTITLE_FILE_NAME)}`);
+    console.log(`文本副本: ${path.join(workdir, SUBTITLE_TEXT_FILE_NAME)}`);
   }
 
   /** P4 画面截图 */
-  async renderFrames(date?: string): Promise<void> {
+  async renderFrames(date?: string, sceneId?: string): Promise<void> {
     const { day, workdir } = this.prepareWorkdir(date);
-    const script = await this.loadOrBuildScript(day, workdir);
+    const script = this.pickScenes(
+      await this.loadOrBuildScript(day, workdir),
+      sceneId,
+    );
     const frames = await this.frameService.renderScenes(script, workdir);
 
     console.log(`\n画面截图完成：${frames.length} 张`);
@@ -219,6 +233,18 @@ export class VideoStageService {
     }
     const source = await this.scriptService.fetchSource(20);
     return this.scriptService.buildScript(source, day, workdir);
+  }
+
+  /** 调试单场景：仅保留指定场景，未指定时返回原剧本 */
+  private pickScenes(script: VideoScript, sceneId?: string): VideoScript {
+    if (!sceneId) {
+      return script;
+    }
+    const scenes = script.scenes.filter((scene) => scene.id === sceneId);
+    if (!scenes.length) {
+      throw new Error(`未在 ${script.date} 的剧本中找到场景 ${sceneId}`);
+    }
+    return { ...script, scenes };
   }
 
   private printScenes(script: VideoScript): void {

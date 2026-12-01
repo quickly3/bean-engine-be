@@ -144,7 +144,7 @@ export class VideoScriptService {
       const resp = await this.deepSeekService.chatWithSystem({
         system: '你是严谨的中文科技播讲稿编辑，只输出合法 JSON。',
         message: `${VIDEO_SCRIPT_PROMPT}${JSON.stringify(payload)}${feedback}`,
-        type: 'pro',
+        type: 'flash',
       });
 
       const parsed = this.parseScriptJson(resp);
