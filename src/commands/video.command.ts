@@ -1,14 +1,14 @@
 import { Command, CommandRunner, Option } from 'nest-commander';
 import { exit } from 'process';
-import { VideoPipelineService } from 'src/service/video/videoPipeline.service';
+import { VideoStageService } from 'src/service/video/videoStage.service';
 
 @Command({
   name: 'video:daily',
   description:
-    '取最近 20 条有中文摘要的 HackNews，生成 AI 日报讲解视频。用法: yarn cli video:daily [--date YYYY-MM-DD]',
+    '生成 AI 日报讲解视频，或分步调试各阶段。使用 `yarn cli video:daily --help` 查看帮助，使用 `yarn cli video:daily -c <command>` 执行子命令；不传 -c 时执行全流程。',
 })
 export class VideoDailyCommand extends CommandRunner {
-  constructor(private readonly videoPipelineService: VideoPipelineService) {
+  constructor(private readonly videoStageService: VideoStageService) {
     super();
   }
 
@@ -16,20 +16,64 @@ export class VideoDailyCommand extends CommandRunner {
     void _passedParam;
 
     try {
-      const meta = await this.videoPipelineService.run({
-        date: options?.date,
-      });
-
-      console.log(`\n视频日期: ${meta.date}`);
-      console.log(`新闻数量: ${meta.sourceCount}`);
-      console.log(`场景数量: ${meta.sceneCount}`);
-      console.log(`视频时长: ${meta.duration.toFixed(1)}s`);
-      console.log(`视频文件: ${meta.videoPath}`);
-      console.log(`生成耗时: ${(meta.elapsedMs / 1000).toFixed(1)}s`);
+      switch (options?.command) {
+        // 不传 -c：保持原有行为，执行全流程
+        // yarn cli video:daily
+        case undefined:
+        case 'all':
+          await this.videoStageService.runAll(options?.date);
+          break;
+        // yarn cli video:daily -c fetch [--date 2026-12-01]
+        case 'fetch':
+          await this.videoStageService.fetchSource(options?.date);
+          break;
+        // yarn cli video:daily -c script [--date 2026-12-01]
+        case 'script':
+          await this.videoStageService.buildScript(options?.date);
+          break;
+        // yarn cli video:daily -c segment [--date 2026-12-01] [--scene s01]
+        case 'segment':
+          await this.videoStageService.debugSegmentation(
+            options?.date,
+            options?.scene,
+          );
+          break;
+        // yarn cli video:daily -c audio [--date 2026-12-01]
+        case 'audio':
+          await this.videoStageService.synthesize(options?.date);
+          break;
+        // yarn cli video:daily -c frames [--date 2026-12-01]
+        case 'frames':
+          await this.videoStageService.renderFrames(options?.date);
+          break;
+        // yarn cli video:daily -c cover [--date 2026-12-01]
+        case 'cover':
+          await this.videoStageService.renderCover(options?.date);
+          break;
+        // yarn cli video:daily -c compose [--date 2026-12-01]
+        case 'compose':
+          await this.videoStageService.compose(options?.date);
+          break;
+        case 'help':
+          this.printRuntimeGuide();
+          break;
+        default:
+          console.log(`未找到子命令: ${options.command}`);
+          this.printRuntimeGuide();
+          break;
+      }
     } catch (error) {
-      console.error('生成视频失败:', error);
+      console.error('执行子命令失败:', error);
       exit(1);
     }
+  }
+
+  @Option({
+    flags: '-c, --command [command]',
+    description: '要执行的子命令，例如 segment',
+  })
+  getSubCommand(val: string): string {
+    return val;
   }
 
   @Option({
@@ -38,5 +82,85 @@ export class VideoDailyCommand extends CommandRunner {
   })
   getDate(val: string): string {
     return val;
+  }
+
+  @Option({
+    flags: '--scene [scene]',
+    description: '仅处理指定场景 ID（用于 segment 子命令），例如 s01',
+  })
+  getScene(val: string): string {
+    return val;
+  }
+
+  private printRuntimeGuide() {
+    console.log('VideoDailyCommand 运行说明:');
+    console.log(
+      'for linux   yarn cli video:daily -c <command> [--date <date>] [--scene <id>]',
+    );
+    console.log(
+      'for windows npm run cli -- video:daily -c <command> [--date <date>] [--scene <id>]',
+    );
+    console.log('');
+    console.log('可用子命令:');
+
+    for (const item of this.getCommandDescriptions()) {
+      console.log(`  ${item.name.padEnd(12, ' ')}${item.description}`);
+    }
+
+    console.log('');
+    console.log('示例:');
+    console.log('  yarn cli video:daily -c fetch --date 2026-12-01');
+    console.log('  yarn cli video:daily -c script --date 2026-12-01');
+    console.log(
+      '  yarn cli video:daily -c segment --date 2026-12-01 --scene s01',
+    );
+    console.log('  yarn cli video:daily -c audio --date 2026-12-01');
+    console.log('  yarn cli video:daily -c frames --date 2026-12-01');
+    console.log('  yarn cli video:daily -c cover --date 2026-12-01');
+    console.log('  yarn cli video:daily -c compose --date 2026-12-01');
+    console.log('  yarn cli video:daily -c all --date 2026-12-01');
+  }
+
+  private getCommandDescriptions() {
+    return [
+      {
+        name: 'all',
+        description:
+          '执行全流程（默认行为，不传 -c 时等价），可通过 --date 指定日期',
+      },
+      {
+        name: 'fetch',
+        description: 'P1 取数：取最近 20 条有中文摘要的新闻并写入 raw.json',
+      },
+      {
+        name: 'script',
+        description: 'P2 剧本改写：生成播讲稿与分镜并写入 script.json',
+      },
+      {
+        name: 'segment',
+        description:
+          'P3 字幕切分调试：只调用 AI 切分并校验，打印每个场景的原因与最终切片，可通过 --scene 只看指定场景',
+      },
+      {
+        name: 'audio',
+        description: 'P3 配音与字幕：生成 audio/*.mp3 与逐场景 audio/*.srt',
+      },
+      {
+        name: 'frames',
+        description: 'P4 画面截图：渲染 frames/*.png 场景画面',
+      },
+      {
+        name: 'cover',
+        description: 'P4 封面：渲染 cover.png',
+      },
+      {
+        name: 'compose',
+        description: 'P5/P6 合成质检：复用已有截图、配音、字幕合成成片并质检',
+      },
+      {
+        name: 'help',
+        description: '打印本帮助信息',
+      },
+    ];
   }
 }

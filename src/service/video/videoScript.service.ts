@@ -23,7 +23,13 @@ const SCENE_TYPES: VideoSceneType[] = [
   'outro',
 ];
 
-const SUMMARY_INPUT_MAX_LENGTH = 300;
+const SUMMARY_INPUT_MAX_LENGTH = 500;
+
+const MAX_SCRIPT_ATTEMPTS = 3;
+
+// 提示词禁止的指代词与承接词，命中说明模型违反了指代规则
+export const BANNED_REFERENCE_PATTERN =
+  /它|它们|其它|上述|这家|这款|该产品|该工具|该模型|该公司|该项目|该功能|刚才提到|上一条|前面提到|接下来我们看/g;
 
 @Injectable()
 export class VideoScriptService {
@@ -125,31 +131,79 @@ export class VideoScriptService {
     };
 
     this.logger.log('开始生成播讲稿...');
-    const resp = await this.deepSeekService.chatWithSystem({
-      system: '你是严谨的中文科技播讲稿编辑，只输出合法 JSON。',
-      message: `${VIDEO_SCRIPT_PROMPT}${JSON.stringify(payload)}`,
-      type: 'pro',
-    });
+    let script: VideoScript | undefined;
+    let violations: string[] = [];
 
-    const parsed = this.parseScriptJson(resp);
-    const scenes = this.normalizeScenes(parsed.scenes);
-    if (scenes.length < 3) {
-      throw new Error(`分镜数量不足：仅解析到 ${scenes.length} 个场景`);
+    for (let attempt = 1; attempt <= MAX_SCRIPT_ATTEMPTS; attempt++) {
+      const feedback = violations.length
+        ? `\n\n上一次输出违反了指代规则，以下片段包含禁用的指代词或承接词，必须改写为完整名称：\n${violations.join(
+            '\n',
+          )}\n请修复上述问题，重新输出完整 JSON，结构与字段保持不变。`
+        : '';
+
+      const resp = await this.deepSeekService.chatWithSystem({
+        system: '你是严谨的中文科技播讲稿编辑，只输出合法 JSON。',
+        message: `${VIDEO_SCRIPT_PROMPT}${JSON.stringify(payload)}${feedback}`,
+        type: 'pro',
+      });
+
+      const parsed = this.parseScriptJson(resp);
+      const scenes = this.normalizeScenes(parsed.scenes);
+      if (scenes.length < 3) {
+        throw new Error(`分镜数量不足：仅解析到 ${scenes.length} 个场景`);
+      }
+
+      script = {
+        date,
+        title: this.asText(parsed.title) || `Hacknews AI日报 · ${date}`,
+        scenes,
+      };
+      violations = this.findReferenceViolations(script);
+
+      if (violations.length === 0) {
+        break;
+      }
+      this.logger.warn(
+        `第 ${attempt} 次生成命中 ${violations.length} 处指代问题，重试...`,
+      );
     }
 
-    const script: VideoScript = {
-      date,
-      title: this.asText(parsed.title) || `Hacknews AI日报 · ${date}`,
-      scenes,
-    };
+    if (!script) {
+      throw new Error('播讲稿生成失败：未获得有效结果');
+    }
+    if (violations.length > 0) {
+      this.logger.warn(
+        `重试 ${MAX_SCRIPT_ATTEMPTS} 次后仍有 ${violations.length} 处指代问题，采用最后一次结果`,
+      );
+    }
 
     fs.writeFileSync(
       path.join(workdir, 'script.json'),
       JSON.stringify(script, null, 2),
       'utf-8',
     );
-    this.logger.log(`播讲稿生成完成：${scenes.length} 个场景`);
+    this.logger.log(`播讲稿生成完成：${script.scenes.length} 个场景`);
     return script;
+  }
+
+  /**
+   * 扫描 narration 与 bullets，找出违反指代规则的片段
+   */
+  private findReferenceViolations(script: VideoScript): string[] {
+    const out: string[] = [];
+    for (const scene of script.scenes) {
+      for (const text of [scene.narration, ...scene.bullets]) {
+        const matches = text.match(BANNED_REFERENCE_PATTERN);
+        if (matches && matches.length > 0) {
+          out.push(
+            `场景 ${scene.id}（${scene.type}）："${text.slice(0, 60)}"，命中：${[
+              ...new Set(matches),
+            ].join('、')}`,
+          );
+        }
+      }
+    }
+    return out;
   }
 
   private parseScriptJson(content: string): {

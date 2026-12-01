@@ -27,7 +27,8 @@ export class VideoFrameService {
 
     const frames: SceneFrame[] = [];
     const browser = await this.launchBrowser();
-    const concurrency = this.configService.get<number>('video.concurrency') || 4;
+    const concurrency =
+      this.configService.get<number>('video.concurrency') || 4;
     const total = script.scenes.length;
     const stageStart = Date.now();
 
@@ -38,7 +39,13 @@ export class VideoFrameService {
         const delayMs = this.sceneDelayMs();
 
         for (const [index, scene] of script.scenes.entries()) {
-          await this.renderScenePage(page, scene, script.date, framesDir, frames);
+          await this.renderScenePage(
+            page,
+            scene,
+            script.date,
+            framesDir,
+            frames,
+          );
           this.logProgress(
             `截图 ${index + 1}/${total}`,
             `${scene.id}（${scene.type}）`,
