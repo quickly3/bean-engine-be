@@ -27,6 +27,51 @@ const MAX_CUE_CHARS = 16;
 /** 单条字幕最短展示时长（秒），不足时向相邻字幕借时，避免闪烁 */
 const MIN_CUE_SECONDS = 1;
 
+/** 碎片字幕字数下限：低于该值的切点降级，避免切出 1~2 字的碎条 */
+const MIN_SEGMENT_CHARS = 4;
+
+/** 中文成人字幕阅读速度上限（字/秒），参考 Netflix 中文规范 */
+const MAX_CPS = 11;
+
+/** 闭合标点：不能出现在字幕开头 */
+const CLOSING_PUNCT_CHARS = new Set(['！', '？', '…', '!', '?']);
+
+/** 开引号/括号：其后不宜立即断行 */
+const OPENING_CHARS = new Set(['“', '‘', '（', '(', '《', '【', '「', '『']);
+
+/** 虚词：吊在字幕末尾或作为开头都会割裂语义，断点时降级 */
+const END_BAD_CHARS = new Set([
+  ...'的地得了着过和与及或而且把被将就也都还又更很最以对从向之',
+]);
+const START_BAD_CHARS = new Set([
+  ...'的地得了着过和与及或把被将就也都还又更很最以对从向之',
+]);
+
+/** 中文数字：数字内部不拆分 */
+const CN_NUMERAL_CHARS = new Set([...'零一二三四五六七八九十百千万亿两']);
+
+/** 数字后的单位：数字与单位不拆分 */
+const UNIT_CHARS = new Set([...'年月日号点分秒个次倍元块岁米克度%％万亿']);
+
+/** 连词：在这些词之前断行更自然 */
+const CONJUNCTION_HEADS = [
+  '但是',
+  '不过',
+  '所以',
+  '因为',
+  '然后',
+  '而且',
+  '或者',
+  '如果',
+  '虽然',
+  '因此',
+  '同时',
+  '另外',
+  '而是',
+  '并且',
+  '以及',
+];
+
 /** 句末标点：在此断句；展示时仅保留 ？!…，句号分号不上屏 */
 const SENTENCE_END_CHARS = new Set([
   '。',
@@ -61,6 +106,18 @@ interface WordTiming {
   start: number;
   end: number;
   text: string;
+}
+
+/** 调试用：单场景 AI 字幕切分与校验结果 */
+export interface SubtitleSegmentDebug {
+  sceneId: string;
+  narration: string;
+  /** LLM 原始切分（可能为空） */
+  aiSegments: string[];
+  /** AI 切分是否通过校验 */
+  usedAi: boolean;
+  /** 最终采用的切片（AI 通过为 AI 结果，否则为规则兜底） */
+  segments: string[];
 }
 
 /**
@@ -123,6 +180,9 @@ export class VideoAudioService {
     const rate = this.configService.get<string>('video.rate') || '+8%';
     const concurrency =
       this.configService.get<number>('video.concurrency') || 4;
+    // 尾停留时长（VIDEO_SUBTITLE_TAIL_MS，默认 150ms）：句间停顿时旧字幕额外停留的时长
+    const cueTailSeconds =
+      (this.configService.get<number>('video.subtitleTailMs') || 150) / 1000;
 
     const total = script.scenes.length;
     const stageStart = Date.now();
@@ -171,6 +231,11 @@ export class VideoAudioService {
         `${mediaPath}.words.json`,
         scene.narration,
       );
+      if (!words) {
+        this.logger.warn(
+          `场景 ${scene.id} 词级时间戳缺失或校验未通过，字幕回退比例分配`,
+        );
+      }
       const segments = words
         ? this.alignSegmentsToWords(
             this.pickSegments(scene, llmSegments),
@@ -178,7 +243,23 @@ export class VideoAudioService {
             scene.id,
           )
         : this.pickSegments(scene, llmSegments);
-      const cues = this.buildCues(segments, duration, words);
+      const cues = this.buildCues(segments, duration, words, cueTailSeconds);
+      const maxCps = cues.length
+        ? Math.max(...cues.map((cue) => this.cueCps(cue)))
+        : 0;
+      this.logger.log(
+        `场景 ${scene.id} 生成 ${cues.length} 条字幕（${
+          words ? '词级对齐' : '比例分配'
+        }，峰值 ${maxCps.toFixed(1)} 字/秒）`,
+      );
+      if (maxCps > MAX_CPS) {
+        const fast = cues.filter((cue) => this.cueCps(cue) > MAX_CPS);
+        this.logger.warn(
+          `场景 ${scene.id} 有 ${fast.length} 条字幕超过 ${MAX_CPS} 字/秒：${fast
+            .map((cue) => `${this.cueCps(cue).toFixed(1)}字/秒「${cue.text}」`)
+            .join('、')}`,
+        );
+      }
 
       for (const cue of cues) {
         globalCues.push({
@@ -329,13 +410,16 @@ export class VideoAudioService {
 
   /**
    * 把切分好的字幕片段对齐到音频时间轴：
-   * - 有词级时间戳（WordBoundary）时逐字对齐，间隙（句间停顿）并入前一条保持字幕连续；
+   * - 有词级时间戳（WordBoundary）时逐字对齐；
+   * - 句内词间隙很小，延长到下一条开始保持连续；句间停顿较长时，
+   *   旧字幕只停留 tailSeconds 就切换，避免挂到下一句开口才消失；
    * - 缺失或校验失败时回退比例分配（字数加权 + 句末停顿加成 + 最短展示时长）。
    */
   private buildCues(
     segments: CueSegment[],
     duration: number,
     words: WordTiming[] | null,
+    tailSeconds: number,
   ): SubtitleCue[] {
     if (!segments.length || duration <= 0) {
       return [];
@@ -348,7 +432,8 @@ export class VideoAudioService {
     const cues: SubtitleCue[] = [];
     timings.forEach((timing, index) => {
       const next = timings[index + 1];
-      const end = next ? Math.max(timing.end, next.start) : timing.end;
+      const tailEnd = Math.min(duration, timing.end + tailSeconds);
+      const end = next ? Math.min(next.start, tailEnd) : tailEnd;
       if (end > timing.start) {
         cues.push({ start: timing.start, end, text: segments[index].text });
       }
@@ -450,6 +535,7 @@ export class VideoAudioService {
         return null;
       }
       if (
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string
         this.stripNonWord(words.map((word) => word.text).join('')) !==
         this.stripNonWord(narration)
       ) {
@@ -507,7 +593,11 @@ export class VideoAudioService {
       cursor += [...this.stripNonWord(seg.text)].length;
       const raw = Math.min(cursor, chars.length);
       let p = raw;
-      while (p > 0 && p < chars.length && charWordIndex[p] === charWordIndex[p - 1]) {
+      while (
+        p > 0 &&
+        p < chars.length &&
+        charWordIndex[p] === charWordIndex[p - 1]
+      ) {
         p++;
       }
       if (p !== raw && raw > 0 && raw < chars.length) {
@@ -531,7 +621,9 @@ export class VideoAudioService {
       if (end <= start) {
         continue;
       }
-      const segText = (chars.slice(start, end).join('') + (after[end - 1] ?? '')).trim();
+      const segText = (
+        chars.slice(start, end).join('') + (after[end - 1] ?? '')
+      ).trim();
       if (!segText) {
         continue;
       }
@@ -549,14 +641,50 @@ export class VideoAudioService {
     llmSegments: Map<string, string[]> | null,
   ): CueSegment[] {
     const raw = llmSegments?.get(scene.id);
-    const aiSegments = this.validateSegments(raw, scene.narration);
+    const aiSegments = this.validateSegments(raw, scene.narration, scene.id);
     if (aiSegments) {
+      this.logger.log(`场景 ${scene.id} 采用 AI 字幕 ${aiSegments.length} 条`);
       return aiSegments;
     }
     if (raw) {
-      this.logger.warn(`场景 ${scene.id} AI 字幕切分校验未通过，回退规则切分`);
+      const fallback = this.splitNarration(scene.narration);
+      this.logger.warn(
+        `场景 ${scene.id} AI 字幕切分校验未通过，回退规则切分（AI ${raw.length} 条 → 规则 ${fallback.length} 条）`,
+      );
+      return fallback;
     }
     return this.splitNarration(scene.narration);
+  }
+
+  /**
+   * 调试用：只执行 AI 字幕切分与校验，不合成音频。
+   * 输出每个场景的 AI 原始切片、校验结论与最终切片，便于定位“切分校验未通过”。
+   */
+  async debugSubtitleSegmentation(
+    scenes: VideoScene[],
+  ): Promise<SubtitleSegmentDebug[]> {
+    let llmSegments: Map<string, string[]> | null = null;
+    try {
+      llmSegments = await this.segmentNarrations(scenes);
+    } catch (error) {
+      this.logger.error(`AI 字幕切分失败：${this.errorMessage(error)}`);
+    }
+
+    return scenes.map((scene) => {
+      const raw = llmSegments?.get(scene.id);
+      if (!raw) {
+        this.logger.warn(`场景 ${scene.id} 未从 LLM 返回切分结果`);
+      }
+      const aiSegments = this.validateSegments(raw, scene.narration, scene.id);
+      const segments = aiSegments ?? this.splitNarration(scene.narration);
+      return {
+        sceneId: scene.id,
+        narration: scene.narration,
+        aiSegments: raw ?? [],
+        usedAi: !!aiSegments,
+        segments: segments.map((seg) => seg.text),
+      };
+    });
   }
 
   /**
@@ -584,13 +712,24 @@ export class VideoAudioService {
     const start = cleaned.indexOf('{');
     const end = cleaned.lastIndexOf('}');
     if (start === -1 || end <= start) {
-      throw new Error('LLM 返回内容中未找到 JSON 对象');
+      throw new Error(
+        `LLM 返回内容中未找到 JSON 对象，原始返回：${this.preview(resp)}`,
+      );
     }
-    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as {
-      segments?: Record<string, unknown>;
-    };
+    let parsed: { segments?: Record<string, unknown> };
+    try {
+      parsed = JSON.parse(cleaned.slice(start, end + 1)) as {
+        segments?: Record<string, unknown>;
+      };
+    } catch (error) {
+      throw new Error(
+        `LLM 返回 JSON 解析失败：${this.errorMessage(error)}，内容：${this.preview(cleaned)}`,
+      );
+    }
     if (!parsed?.segments || typeof parsed.segments !== 'object') {
-      throw new Error('LLM 返回 JSON 缺少 segments');
+      throw new Error(
+        `LLM 返回 JSON 缺少 segments，内容：${this.preview(cleaned)}`,
+      );
     }
 
     const map = new Map<string, string[]>();
@@ -600,7 +739,17 @@ export class VideoAudioService {
           id,
           value.map((item) => String(item)),
         );
+      } else {
+        this.logger.warn(`场景 ${id} AI 切分结果不是数组，已忽略`);
       }
+    }
+    const missing = scenes.filter((scene) => !map.has(scene.id));
+    if (missing.length) {
+      this.logger.warn(
+        `AI 字幕切分缺少 ${missing.length} 个场景：${missing
+          .map((scene) => scene.id)
+          .join('、')}`,
+      );
     }
     this.logger.log(
       `AI 字幕切分完成：命中 ${map.size}/${scenes.length} 个场景`,
@@ -610,35 +759,188 @@ export class VideoAudioService {
 
   /**
    * 校验 AI 切分结果：
-   * - 单条不超过 MAX_CUE_CHARS；
+   * - 先按展示规范清理标点（逗号句号不上屏，仅保留 ？！…）；
+   * - 单条超过 MAX_CUE_CHARS 时按语义边界拆分修复，避免整场回退；
+   * - 合并 1~2 字碎片，避免字幕闪帧；
    * - 去掉标点与空白后必须与原文完全一致，防止 LLM 改写/遗漏。
+   * 校验不通过时打印具体原因，便于定位“AI 字幕切分校验未通过”。
    */
   private validateSegments(
     raw: string[] | undefined,
     narration: string,
+    sceneId = '?',
   ): CueSegment[] | null {
     if (!raw?.length) {
       return null;
     }
-    const segments = raw
-      .map((item) => item.trim())
+    const sanitized = raw
+      .map((item) => this.toDisplayText(item))
       .filter((item) => item.length > 0);
-    if (!segments.length) {
+    if (!sanitized.length) {
+      this.logger.warn(`场景 ${sceneId} AI 切分结果全为空`);
       return null;
     }
-    if (segments.some((seg) => [...seg].length > MAX_CUE_CHARS)) {
+    if (
+      raw.join('').replace(/\s+/g, '') !==
+      sanitized.join('').replace(/\s+/g, '')
+    ) {
+      this.logger.log(`场景 ${sceneId} AI 切片含不上屏标点，已按规范清理`);
+    }
+
+    // 超长切片按语义边界拆分修复，保留 AI 的其余断句
+    const overflow = sanitized.filter((seg) => [...seg].length > MAX_CUE_CHARS);
+    let segments = sanitized;
+    if (overflow.length) {
+      segments = sanitized.flatMap((seg) =>
+        [...seg].length > MAX_CUE_CHARS ? this.splitByLength(seg) : [seg],
+      );
+      this.logger.warn(
+        `场景 ${sceneId} AI 切分有 ${overflow.length} 条超过 ${MAX_CUE_CHARS} 字，已按语义边界拆分：${overflow
+          .map((seg) => `${[...seg].length}字「${seg}」`)
+          .join('、')}`,
+      );
+    }
+    segments = this.mergeShortSegments(segments);
+    segments = this.rebalanceLatinRuns(segments);
+
+    const stillTooLong = segments.filter(
+      (seg) => [...seg].length > MAX_CUE_CHARS,
+    );
+    if (stillTooLong.length) {
+      this.logger.warn(
+        `场景 ${sceneId} AI 切分仍有 ${stillTooLong.length} 条超过 ${MAX_CUE_CHARS} 字且无法拆分，回退规则切分`,
+      );
+      return null;
+    }
+    const badStart = segments.filter((seg) =>
+      CLOSING_PUNCT_CHARS.has([...seg][0]),
+    );
+    if (badStart.length) {
+      this.logger.warn(
+        `场景 ${sceneId} AI 切分有 ${badStart.length} 条以标点开头：${badStart
+          .map((seg) => `「${seg}」`)
+          .join('、')}`,
+      );
       return null;
     }
 
     const strip = (value: string) => value.replace(/[^\p{L}\p{N}]/gu, '');
-    if (strip(segments.join('')) !== strip(narration)) {
+    const expected = strip(narration);
+    const actual = strip(segments.join(''));
+    if (actual !== expected) {
+      this.logger.warn(
+        `场景 ${sceneId} AI 切分文本与原文不一致：${this.describeTextDiff(
+          expected,
+          actual,
+        )}；AI 切片：${segments.join(' | ')}`,
+      );
       return null;
+    }
+
+    const dangling = segments.filter((seg) => {
+      const chars = [...seg];
+      return END_BAD_CHARS.has(chars[chars.length - 1]);
+    });
+    if (dangling.length) {
+      this.logger.warn(
+        `场景 ${sceneId} AI 切分有 ${dangling.length} 条以虚词结尾（可读性欠佳）：${dangling
+          .map((seg) => `「${seg}」`)
+          .join('、')}`,
+      );
     }
 
     return segments.map((seg) => ({
       text: seg,
       weight: this.segmentWeight(seg, /[!?…]$/.test(seg)),
     }));
+  }
+
+  /** 合并 1~2 字的碎片切片，避免字幕一闪而过（不改变文本内容） */
+  private mergeShortSegments(segments: string[]): string[] {
+    const out: string[] = [];
+    for (const seg of segments) {
+      const prev = out[out.length - 1];
+      if (prev && [...seg].length <= 2) {
+        const merged = this.joinSegments(prev, seg);
+        if ([...merged].length <= MAX_CUE_CHARS) {
+          out[out.length - 1] = merged;
+          continue;
+        }
+      }
+      out.push(seg);
+    }
+
+    if (out.length > 1 && [...out[0]].length <= 2) {
+      const merged = this.joinSegments(out[0], out[1]);
+      if ([...merged].length <= MAX_CUE_CHARS) {
+        out.splice(0, 2, merged);
+      }
+    }
+    return out;
+  }
+
+  /** 拼接两条切片：英文/数字相邻时补空格，避免 "Gemini4" 粘连 */
+  private joinSegments(a: string, b: string): string {
+    if (/[A-Za-z0-9.\-+]$/.test(a) && /^[A-Za-z0-9]/.test(b)) {
+      return `${a} ${b}`;
+    }
+    return a + b;
+  }
+
+  /**
+   * 修正把英文名拆到两条字幕的情况：
+   * 上一条以英文/数字词结尾、下一条以英文/数字词开头时，
+   * 尝试把该词移到下一条开头（保持每条不超过 MAX_CUE_CHARS）。
+   */
+  private rebalanceLatinRuns(segments: string[]): string[] {
+    const result = [...segments];
+    for (let i = 0; i < result.length - 1; i++) {
+      const prev = result[i];
+      const next = result[i + 1];
+      if (!/^[A-Za-z0-9]/.test(next)) {
+        continue;
+      }
+      const match = prev.match(/([A-Za-z0-9][A-Za-z0-9.\-+]*)\s*$/);
+      if (!match) {
+        continue;
+      }
+      const movedPrev = prev.slice(0, prev.length - match[0].length).trim();
+      if (!movedPrev) {
+        continue;
+      }
+      const movedNext = this.joinSegments(match[1], next);
+      if ([...movedNext].length <= MAX_CUE_CHARS) {
+        result[i] = movedPrev;
+        result[i + 1] = movedNext;
+      }
+    }
+    return result;
+  }
+
+  /** 单条字幕阅读速度（字/秒） */
+  private cueCps(cue: SubtitleCue): number {
+    return [...cue.text].length / Math.max(cue.end - cue.start, 0.01);
+  }
+
+  /** 生成文本差异摘要：首个差异位置及前后上下文，便于定位 LLM 改写或漏字 */
+  private describeTextDiff(expected: string, actual: string): string {
+    const a = [...expected];
+    const b = [...actual];
+    let index = 0;
+    while (index < a.length && index < b.length && a[index] === b[index]) {
+      index++;
+    }
+    const context = (chars: string[]) =>
+      chars.slice(Math.max(0, index - 6), index + 6).join('');
+    return `第 ${index + 1} 字起不一致（原文 ${
+      a.length
+    } 字 / AI ${b.length} 字），原文「${context(a)}」vs AI「${context(b)}」`;
+  }
+
+  /** 日志用：把可能很长的模型返回压缩成单行预览 */
+  private preview(text: string, limit = 300): string {
+    const oneLine = text.replace(/\s+/g, ' ').trim();
+    return oneLine.length > limit ? `${oneLine.slice(0, limit)}...` : oneLine;
   }
 
   /**
@@ -744,34 +1046,149 @@ export class VideoAudioService {
     return [...this.splitByLength(left), ...this.splitByLength(right)];
   }
 
-  /** 选取使左右两段长度最接近的切分点；优先空格，其次英文/数字词边界 */
+  /**
+   * 选取切分点：按断点质量分级，同级取最平衡位置。
+   * 优先级：句末标点后/中英边界 > 空格/连词前 > 普通词边界 > 虚词旁；
+   * 禁则：拆英文单词或数字、拆中文数字与单位、标点出现在行首、开引号后断行。
+   */
   private pickSplitIndex(text: string): number {
     const chars = [...text];
     const len = chars.length;
+    const boundaries = this.wordBoundaries(text);
     let bestIndex = Math.floor(len / 2);
+    let bestPriority = Infinity;
     let bestScore = Infinity;
-    let bestIsSpace = false;
 
     for (let i = 1; i < len; i++) {
-      const isSpace = chars[i] === ' ';
-      if (!isSpace && this.isLatinJunction(chars[i - 1], chars[i])) {
+      // 只在 ICU 分词给出的词边界上尝试断行，避免拆开中文词语
+      if (!boundaries.has(i)) {
+        continue;
+      }
+      const priority = this.breakPriority(chars, i);
+      if (priority === null) {
         continue;
       }
       const score = Math.max(i, len - i);
       if (
-        score < bestScore ||
-        (score === bestScore && isSpace && !bestIsSpace)
+        priority < bestPriority ||
+        (priority === bestPriority && score < bestScore)
       ) {
+        bestPriority = priority;
         bestScore = score;
         bestIndex = i;
-        bestIsSpace = isSpace;
       }
     }
     return bestIndex;
   }
 
+  /**
+   * 用 ICU 分词得到可断行位置（字符索引）。
+   * 中文没有空格，借助 Intl.Segmenter 找到词语边界，避免在词中间断行；
+   * 运行时不支持时退化为所有位置都允许断行。
+   */
+  private wordBoundaries(text: string): Set<number> {
+    const len = [...text].length;
+    const boundaries = new Set<number>([0, len]);
+    try {
+      const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+      for (const part of segmenter.segment(text)) {
+        boundaries.add(part.index);
+      }
+    } catch {
+      for (let i = 1; i < len; i++) {
+        boundaries.add(i);
+      }
+    }
+    return boundaries;
+  }
+
+  /** 断点质量分级；返回 null 表示禁则位置，不允许在此断行 */
+  private breakPriority(chars: string[], index: number): number | null {
+    const len = chars.length;
+    const prev = chars[index - 1];
+    const cur = chars[index];
+
+    // 禁则：拆开英文单词/数字
+    if (this.isLatinJunction(prev, cur)) {
+      return null;
+    }
+    // 禁则：闭合标点出现在下一行行首
+    if (CLOSING_PUNCT_CHARS.has(cur)) {
+      return null;
+    }
+    // 禁则：开引号/括号之后立即断行
+    if (OPENING_CHARS.has(prev)) {
+      return null;
+    }
+    // 禁则：拆开中文数字，或数字与单位/百分号
+    if (
+      CN_NUMERAL_CHARS.has(prev) &&
+      (CN_NUMERAL_CHARS.has(cur) || UNIT_CHARS.has(cur))
+    ) {
+      return null;
+    }
+    if (/[0-9]/.test(prev) && (/[%％]/.test(cur) || UNIT_CHARS.has(cur))) {
+      return null;
+    }
+
+    let priority: number;
+    if (SENTENCE_END_CHARS.has(prev) || this.isScriptBoundary(chars, index)) {
+      priority = 0;
+    } else if (
+      cur === ' ' ||
+      prev === ' ' ||
+      this.startsWithConjunction(chars, index)
+    ) {
+      priority = 1;
+    } else {
+      priority = 3;
+    }
+
+    // 虚词吊在行尾或作为行首会割裂语义
+    if (END_BAD_CHARS.has(prev) || START_BAD_CHARS.has(cur)) {
+      priority = 4;
+    }
+    // 任一侧不足 MIN_SEGMENT_CHARS 时降级，避免切出碎片
+    if (Math.min(index, len - index) < MIN_SEGMENT_CHARS) {
+      priority += 2;
+    }
+    return priority;
+  }
+
+  /** 切分点之后是否紧跟连词（在连词前断行更自然） */
+  private startsWithConjunction(chars: string[], index: number): boolean {
+    const rest = chars.slice(index, index + 2).join('');
+    return CONJUNCTION_HEADS.some((word) => rest.startsWith(word));
+  }
+
+  /**
+   * 切分点是否落在中英文内容交界处（允许中间隔空格）。
+   * 例如 "有研究者让 Gemini 4 Neon" 在「让 / Gemini」之间切分，保住完整英文名。
+   */
+  private isScriptBoundary(chars: string[], index: number): boolean {
+    let left = index - 1;
+    while (left >= 0 && chars[left] === ' ') {
+      left--;
+    }
+    let right = index;
+    while (right < chars.length && chars[right] === ' ') {
+      right++;
+    }
+    if (left < 0 || right >= chars.length) {
+      return false;
+    }
+    return this.isCjkLatinJunction(chars[left], chars[right]);
+  }
+
   private isLatinJunction(a: string, b: string): boolean {
     return /[A-Za-z0-9]/.test(a) && /[A-Za-z0-9]/.test(b);
+  }
+
+  /** 中英（含数字）交界处，作为优先切分点 */
+  private isCjkLatinJunction(a: string, b: string): boolean {
+    const cjk = /[\u4e00-\u9fff]/;
+    const latin = /[A-Za-z0-9]/;
+    return (cjk.test(a) && latin.test(b)) || (latin.test(a) && cjk.test(b));
   }
 
   /**

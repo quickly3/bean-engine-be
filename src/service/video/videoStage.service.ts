@@ -1,0 +1,234 @@
+import { Injectable } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import moment from 'moment';
+import { VideoPipelineService } from './videoPipeline.service';
+import { VideoScriptService } from './videoScript.service';
+import { VideoAudioService } from './videoAudio.service';
+import { VideoFrameService } from './videoFrame.service';
+import { VideoComposeService } from './videoCompose.service';
+import { probeDuration } from './utils/ffmpeg.util';
+import { SceneAudio, SceneFrame, VideoScript } from './video.types';
+
+/**
+ * 分阶段调试执行服务。
+ * 每个方法对应 `video:daily -c <command>` 的一个子命令，
+ * 负责准备工作日目录、读取/生成剧本、调用对应阶段服务并打印结果。
+ */
+@Injectable()
+export class VideoStageService {
+  constructor(
+    private readonly videoPipelineService: VideoPipelineService,
+    private readonly scriptService: VideoScriptService,
+    private readonly audioService: VideoAudioService,
+    private readonly frameService: VideoFrameService,
+    private readonly composeService: VideoComposeService,
+  ) {}
+
+  /** 全流程 */
+  async runAll(date?: string): Promise<void> {
+    const meta = await this.videoPipelineService.run({ date });
+
+    console.log(`\n视频日期: ${meta.date}`);
+    console.log(`新闻数量: ${meta.sourceCount}`);
+    console.log(`场景数量: ${meta.sceneCount}`);
+    console.log(`视频时长: ${meta.duration.toFixed(1)}s`);
+    console.log(`视频文件: ${meta.videoPath}`);
+    console.log(`生成耗时: ${(meta.elapsedMs / 1000).toFixed(1)}s`);
+  }
+
+  /** P1 取数：写入 raw.json */
+  async fetchSource(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const source = await this.scriptService.fetchSource(20);
+    const rawPath = path.join(workdir, 'raw.json');
+    fs.writeFileSync(
+      rawPath,
+      JSON.stringify({ date: day, ...source }, null, 2),
+      'utf-8',
+    );
+
+    console.log(`\n视频日期: ${day}`);
+    console.log(`新闻数量: ${source.total}`);
+    console.log(`分类数量: ${source.byCategory.length}`);
+    console.log(`文件路径: ${rawPath}`);
+  }
+
+  /** P2 剧本改写：生成 script.json */
+  async buildScript(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const source = await this.scriptService.fetchSource(20);
+    const script = await this.scriptService.buildScript(source, day, workdir);
+
+    console.log(`\n视频日期: ${script.date}`);
+    console.log(`场景数量: ${script.scenes.length}`);
+    console.log(`文件路径: ${this.scriptPath(workdir)}`);
+    this.printScenes(script);
+  }
+
+  /** P3 字幕切分调试：只调用 AI 切分并校验，不合成音频 */
+  async debugSegmentation(date?: string, sceneId?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = this.readScript(workdir);
+    const scenes = sceneId
+      ? script.scenes.filter((scene) => scene.id === sceneId)
+      : script.scenes;
+    if (!scenes.length) {
+      throw new Error(`未在 ${day} 的剧本中找到场景 ${sceneId}`);
+    }
+
+    const reports = await this.audioService.debugSubtitleSegmentation(scenes);
+
+    console.log(`\n========== 字幕切分结果（${day}） ==========`);
+    for (const report of reports) {
+      console.log(
+        `\n[场景 ${report.sceneId}] AI 校验：${
+          report.usedAi ? '通过' : '未通过（回退规则切分）'
+        }`,
+      );
+      console.log(
+        `  原文（${[...report.narration].length} 字）：${report.narration}`,
+      );
+      console.log(
+        `  AI 切片（${report.aiSegments.length} 条）：${
+          report.aiSegments.length ? report.aiSegments.join(' | ') : '（空）'
+        }`,
+      );
+      console.log(
+        `  最终采用（${report.segments.length} 条）：${report.segments.join(
+          ' | ',
+        )}`,
+      );
+    }
+
+    const passed = reports.filter((report) => report.usedAi).length;
+    console.log(
+      `\n切分校验通过：${passed}/${reports.length} 个场景（${
+        reports.length - passed
+      } 个回退规则切分）`,
+    );
+  }
+
+  /** P3 配音与字幕：生成 audio/*.mp3 与 audio/*.srt */
+  async synthesize(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = await this.loadOrBuildScript(day, workdir);
+    const audios = await this.audioService.synthesize(script, workdir);
+
+    console.log(`\n配音完成：${audios.length} 个场景`);
+    for (const audio of audios) {
+      console.log(
+        `  ${audio.sceneId}  ${audio.duration.toFixed(2)}s  ${
+          audio.cues.length
+        } 条字幕`,
+      );
+    }
+  }
+
+  /** P4 画面截图 */
+  async renderFrames(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = await this.loadOrBuildScript(day, workdir);
+    const frames = await this.frameService.renderScenes(script, workdir);
+
+    console.log(`\n画面截图完成：${frames.length} 张`);
+    console.log(`目录: ${path.join(workdir, 'frames')}`);
+  }
+
+  /** P4 封面 */
+  async renderCover(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = await this.loadOrBuildScript(day, workdir);
+    const coverPath = await this.frameService.renderCover(script, workdir);
+
+    console.log(`\n封面完成: ${coverPath}`);
+  }
+
+  /** P5/P6 合成与质检：复用已生成的截图、配音与字幕 */
+  async compose(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = this.readScript(workdir);
+
+    const frames: SceneFrame[] = script.scenes.map((scene) => {
+      const framePath = path.join(workdir, 'frames', `${scene.id}.png`);
+      if (!fs.existsSync(framePath)) {
+        throw new Error(`缺少截图 ${framePath}，请先执行 -c frames`);
+      }
+      return { sceneId: scene.id, framePath };
+    });
+
+    const audios: SceneAudio[] = [];
+    for (const scene of script.scenes) {
+      const audioPath = path.join(workdir, 'audio', `${scene.id}.mp3`);
+      const subtitlePath = `audio/${scene.id}.srt`;
+      if (!fs.existsSync(audioPath)) {
+        throw new Error(`缺少配音 ${audioPath}，请先执行 -c audio`);
+      }
+      if (!fs.existsSync(path.join(workdir, subtitlePath))) {
+        throw new Error(`缺少字幕 ${subtitlePath}，请先执行 -c audio`);
+      }
+      audios.push({
+        sceneId: scene.id,
+        audioPath,
+        subtitlePath,
+        duration: await probeDuration(audioPath),
+        cues: [],
+      });
+    }
+
+    const { videoPath, duration } = await this.composeService.compose(
+      script,
+      frames,
+      audios,
+      workdir,
+    );
+
+    console.log(`\n视频日期: ${day}`);
+    console.log(`视频时长: ${duration.toFixed(1)}s`);
+    console.log(`视频文件: ${videoPath}`);
+  }
+
+  private prepareWorkdir(date?: string): { day: string; workdir: string } {
+    const day = date || moment().format('YYYY-MM-DD');
+    const workdir = path.join(process.cwd(), 'output', 'videos', day);
+    fs.mkdirSync(workdir, { recursive: true });
+    return { day, workdir };
+  }
+
+  private scriptPath(workdir: string): string {
+    return path.join(workdir, 'script.json');
+  }
+
+  /** 读取已生成的剧本，缺失时提示先执行 script 子命令 */
+  private readScript(workdir: string): VideoScript {
+    const scriptPath = this.scriptPath(workdir);
+    if (!fs.existsSync(scriptPath)) {
+      throw new Error(`未找到 ${scriptPath}，请先执行 -c script`);
+    }
+    return JSON.parse(fs.readFileSync(scriptPath, 'utf-8')) as VideoScript;
+  }
+
+  /** 优先复用 script.json，缺失时重新取数并生成剧本 */
+  private async loadOrBuildScript(
+    day: string,
+    workdir: string,
+  ): Promise<VideoScript> {
+    if (fs.existsSync(this.scriptPath(workdir))) {
+      console.log(`复用已有剧本: ${this.scriptPath(workdir)}`);
+      return this.readScript(workdir);
+    }
+    const source = await this.scriptService.fetchSource(20);
+    return this.scriptService.buildScript(source, day, workdir);
+  }
+
+  private printScenes(script: VideoScript): void {
+    console.log('\n场景列表:');
+    for (const scene of script.scenes) {
+      console.log(
+        `  ${scene.id} [${scene.type}] ${scene.heading}（${
+          [...scene.narration].length
+        } 字）`,
+      );
+    }
+  }
+}
