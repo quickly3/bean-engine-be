@@ -1,47 +1,69 @@
 import { VideoScene, VideoSceneType } from '../video.types';
 
-const ACCENT_BY_TYPE: Record<VideoSceneType, string> = {
-  title: '#7c9cff',
-  bullets: '#56d3a5',
-  list: '#f5a524',
-  article: '#ff7a90',
-  summary: '#59c2ff',
-  outro: '#9aa7c7',
-};
+/** 唯一强调色：HN 橙 */
+const ACCENT = '#FF6600';
 
 const BASE_STYLE = `
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:1920px;height:1080px;overflow:hidden}
-body{font-family:'Noto Sans SC','Microsoft YaHei','PingFang SC','Segoe UI',sans-serif;color:#eaf0ff;background:#0b1020}
-.stage{position:relative;width:1920px;height:1080px;padding:110px 140px 150px;display:flex;flex-direction:column;justify-content:center;
-background:
-radial-gradient(900px 600px at 12% 8%, rgba(91,140,255,.30), transparent 60%),
-radial-gradient(800px 600px at 88% 92%, rgba(86,211,165,.16), transparent 62%),
-linear-gradient(135deg,#0b1020 0%,#111a33 55%,#16213f 100%)}
-.topbar{position:absolute;top:64px;left:140px;right:140px;display:flex;justify-content:space-between;font-size:28px;color:#93a4c8}
-.brand{font-weight:700;letter-spacing:6px}
-.date{letter-spacing:2px}
-.accent{position:absolute;left:140px;bottom:96px;width:260px;height:8px;border-radius:4px;background:var(--accent)}
-.kicker{font-size:30px;letter-spacing:10px;color:var(--accent);margin-bottom:28px;font-weight:700}
-h1{font-size:104px;line-height:1.12;font-weight:800;letter-spacing:2px}
-h2{font-size:66px;line-height:1.2;font-weight:800;margin-bottom:44px}
-.sub{margin-top:28px;font-size:40px;color:#93a4c8;letter-spacing:2px}
-.narration{font-size:42px;line-height:1.62;color:#dbe5ff;max-width:1560px}
-.narration.small{font-size:34px;color:#93a4c8;margin-top:18px}
-ul{list-style:none}
-.bullets li{display:flex;align-items:flex-start;gap:28px;margin-bottom:26px;font-size:38px;line-height:1.35}
-.bullets li.compact{font-size:32px;margin-bottom:18px}
-.num{flex:0 0 auto;width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:800;background:rgba(91,140,255,.18);color:#bcd0ff;border:2px solid rgba(91,140,255,.45)}
-.list li{position:relative;padding-left:38px;margin-bottom:22px;font-size:40px;line-height:1.35}
-.list li::before{content:'';position:absolute;left:6px;top:20px;width:14px;height:14px;border-radius:4px;background:var(--accent)}
-.center{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.center h1{font-size:112px}
-.outro-footer{margin-top:56px;font-size:30px;color:#93a4c8;letter-spacing:2px}
+body{font-family:'Microsoft YaHei','PingFang SC','Noto Sans SC','Segoe UI',sans-serif;color:#141414;background:#f7f4ef}
+.serif{font-family:'Times New Roman',Georgia,serif}
+
+/* 报头 masthead：所有页脚信息上移至此，底部中央留白给烧录字幕 */
+.masthead{position:absolute;top:0;left:140px;right:140px;height:104px;display:flex;align-items:flex-end;justify-content:space-between;padding-bottom:22px;border-bottom:2px solid #141414;z-index:2}
+.brand{display:flex;align-items:center;gap:20px;font-size:27px;font-weight:800;letter-spacing:7px}
+.brand::before{content:'';width:16px;height:16px;background:${ACCENT}}
+.mastmeta{font-family:'Times New Roman',Georgia,serif;font-size:27px;letter-spacing:2px;color:#141414}
+.mastmeta .page{color:${ACCENT};font-weight:700}
+
+.content{position:absolute;top:104px;left:140px;right:140px;bottom:168px;display:flex;flex-direction:column;justify-content:center;z-index:1}
+.fit{width:100%}
+
+/* 幽灵序号：超大衬线数字，杂志页码感 */
+.ghost{position:absolute;top:96px;right:120px;font-family:'Times New Roman',Georgia,serif;font-style:italic;font-size:300px;line-height:1;color:#e7e1d6;z-index:0;user-select:none}
+
+.kicker{font-size:26px;letter-spacing:14px;color:${ACCENT};font-weight:800;margin-bottom:40px}
+h1{font-size:150px;line-height:1.08;font-weight:800;letter-spacing:2px}
+h2{font-size:88px;line-height:1.12;font-weight:800}
+.rule{width:130px;height:6px;background:${ACCENT};margin:46px 0}
+.hairline{height:1px;background:rgba(20,20,20,.85);margin:40px 0 48px}
+.sub{font-size:38px;color:#141414;letter-spacing:1px}
+.muted{color:#57534b}
+.narration{font-size:42px;line-height:1.68;color:#141414;max-width:1460px}
+.narration.small{font-size:32px;color:#57534b;max-width:1200px}
 .clamp{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+
+/* 编号行：衬线大数字 + hairline 分隔，取代圆点徽章 */
+.rows{border-top:1px solid rgba(20,20,20,.85)}
+.row{display:flex;align-items:baseline;gap:46px;padding:32px 0;border-bottom:1px solid rgba(20,20,20,.25)}
+.rownum{font-family:'Times New Roman',Georgia,serif;font-style:italic;font-size:58px;line-height:1;color:${ACCENT};flex:0 0 96px}
+.rowtext{font-size:38px;line-height:1.42;font-weight:600}
+.rows.compact .row{padding:22px 0}
+.rows.compact .rowtext{font-size:32px}
+
+/* 拉引：橙色左竖线 + 大字 */
+.pull{border-left:10px solid ${ACCENT};padding-left:52px;font-size:50px;line-height:1.6;font-weight:600;max-width:1500px}
+
+.center{align-items:center;text-align:center}
+.center h1{font-size:120px}
+.center .rule{margin:46px auto}
 `;
 
-export function renderSceneHtml(scene: VideoScene, date: string): string {
-  const accent = ACCENT_BY_TYPE[scene.type] || ACCENT_BY_TYPE.summary;
+export function renderSceneHtml(
+  scene: VideoScene,
+  date: string,
+  sceneIndex?: number,
+  sceneTotal?: number,
+): string {
+  const pageNum =
+    sceneIndex && sceneTotal
+      ? `<span class="page">${String(sceneIndex).padStart(2, '0')}/${String(sceneTotal).padStart(2, '0')}</span>`
+      : '';
+  const ghostNum =
+    sceneIndex && scene.type !== 'title' && scene.type !== 'outro'
+      ? `<div class="ghost">${String(sceneIndex).padStart(2, '0')}</div>`
+      : '';
+
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -49,11 +71,30 @@ export function renderSceneHtml(scene: VideoScene, date: string): string {
 <style>${BASE_STYLE}</style>
 </head>
 <body>
-<div class="stage" style="--accent:${accent}">
-  <div class="topbar"><span class="brand">Hacknews AI日报</span><span class="date">${escapeHtml(date)}</span></div>
-  ${renderBody(scene, date)}
-  <div class="accent"></div>
+<div class="stage">
+  ${ghostNum}
+  <div class="masthead">
+    <div class="brand">Hacknews AI日报</div>
+    <div class="mastmeta">${escapeHtml(date)}${pageNum ? `&nbsp;&nbsp;·&nbsp;&nbsp;${pageNum}` : ''}</div>
+  </div>
+  <div class="content"><div class="fit">${renderBody(scene, date)}</div></div>
 </div>
+<script>
+/* 内容超出可用高度时整体等比缩小（如多行 bullets），保证不裁切 */
+window.__fitStage = function () {
+  var content = document.querySelector('.content');
+  var fit = document.querySelector('.fit');
+  if (!content || !fit) return;
+  fit.style.transform = 'none';
+  var need = fit.offsetHeight;
+  var avail = content.clientHeight;
+  if (need > avail && need > 0) {
+    var scale = avail / need;
+    fit.style.transformOrigin = 'center center';
+    fit.style.transform = 'scale(' + scale.toFixed(4) + ')';
+  }
+};
+</script>
 </body>
 </html>`;
 }
@@ -70,12 +111,32 @@ export function renderCoverHtml(
 <style>${BASE_STYLE}</style>
 </head>
 <body>
-<div class="stage center" style="--accent:${ACCENT_BY_TYPE.title}">
-  <div class="kicker">HACKNEWS AI DAILY</div>
-  <h1>${escapeHtml(title || 'Hacknews AI日报')}</h1>
-  <div class="sub">${escapeHtml(date)} · 今日 ${total} 条精选</div>
-  <div class="outro-footer">数据来源：Hacker News</div>
+<div class="stage">
+  <div class="masthead">
+    <div class="brand">Hacknews AI日报</div>
+    <div class="mastmeta">${escapeHtml(date)}</div>
+  </div>
+  <div class="ghost serif">AI</div>
+  <div class="content center"><div class="fit">
+    <div class="kicker">HACKNEWS AI DAILY</div>
+    <h1>${escapeHtml(title || 'Hacknews AI日报')}</h1>
+    <div class="rule"></div>
+    <div class="sub">${escapeHtml(date)} · 今日 ${total} 条精选</div>
+  </div></div>
 </div>
+<script>window.__fitStage = function () {
+  var content = document.querySelector('.content');
+  var fit = document.querySelector('.fit');
+  if (!content || !fit) return;
+  fit.style.transform = 'none';
+  var need = fit.offsetHeight;
+  var avail = content.clientHeight;
+  if (need > avail && need > 0) {
+    var scale = avail / need;
+    fit.style.transformOrigin = 'center center';
+    fit.style.transform = 'scale(' + scale.toFixed(4) + ')';
+  }
+};</script>
 </body>
 </html>`;
 }
@@ -88,61 +149,70 @@ function renderBody(scene: VideoScene, date: string): string {
   switch (scene.type) {
     case 'title':
       return `
-  <div class="center">
     <div class="kicker">HACKNEWS AI DAILY</div>
     <h1>${heading}</h1>
+    <div class="rule"></div>
     <div class="sub">${escapeHtml(scene.subheading || date)}</div>
-    <div class="narration small clamp">${narration}</div>
-  </div>`;
+    <div class="narration small clamp" style="margin-top:30px">${narration}</div>`;
 
     case 'bullets': {
-      const compact = bullets.length > 6 ? 'compact' : '';
+      const compact = bullets.length > 6 ? ' compact' : '';
       return `
-  <h2>${heading}</h2>
-  <ul class="bullets">
-    ${bullets
-      .map(
-        (bullet, index) =>
-          `<li class="${compact}"><span class="num">${index + 1}</span><span>${escapeHtml(bullet)}</span></li>`,
-      )
-      .join('')}
-  </ul>`;
+    <h2>${heading}</h2>
+    <div class="hairline"></div>
+    <ul class="rows${compact}" style="list-style:none">
+      ${bullets
+        .map(
+          (bullet, index) =>
+            `<li class="row"><span class="rownum">${String(index + 1).padStart(2, '0')}</span><span class="rowtext">${escapeHtml(bullet)}</span></li>`,
+        )
+        .join('')}
+    </ul>`;
     }
 
     case 'list':
       return `
-  <h2>${heading}</h2>
-  ${
-    bullets.length
-      ? `<ul class="list">${bullets
-          .map((bullet) => `<li>${escapeHtml(bullet)}</li>`)
-          .join('')}</ul>`
-      : `<p class="narration clamp">${narration}</p>`
-  }`;
+    <h2>${heading}</h2>
+    <div class="hairline"></div>
+    ${
+      bullets.length
+        ? `<ul class="rows" style="list-style:none">${bullets
+            .map(
+              (bullet, index) =>
+                `<li class="row"><span class="rownum">${String(index + 1).padStart(2, '0')}</span><span class="rowtext">${escapeHtml(bullet)}</span></li>`,
+            )
+            .join('')}</ul>`
+        : `<p class="narration clamp">${narration}</p>`
+    }`;
 
     case 'article':
       return `
-  <h2>${heading}</h2>
-  <p class="narration clamp">${narration}</p>`;
+    <h2>${heading}</h2>
+    <div class="hairline"></div>
+    <p class="narration clamp">${narration}</p>`;
 
     case 'summary':
       return `
-  <div class="kicker">趋势总结</div>
-  <h2>${heading}</h2>
-  <p class="narration clamp">${narration}</p>`;
+    <div class="kicker">趋势总结</div>
+    <h2>${heading}</h2>
+    <div class="hairline"></div>
+    <p class="pull clamp">${narration}</p>`;
 
     case 'outro':
       return `
-  <div class="center">
-    <h1>${heading}</h1>
-    <div class="narration small clamp">${narration}</div>
-    <div class="outro-footer">数据来源：Hacker News · ${escapeHtml(date)}</div>
-  </div>`;
+    <div class="center">
+      <div class="kicker">THAT'S TODAY</div>
+      <h1>${heading}</h1>
+      <div class="rule"></div>
+      <div class="narration small clamp">${narration}</div>
+      <div class="mastmeta" style="margin-top:60px">数据来源：Hacker News · ${escapeHtml(date)}</div>
+    </div>`;
 
     default:
       return `
-  <h2>${heading}</h2>
-  <p class="narration clamp">${narration}</p>`;
+    <h2>${heading}</h2>
+    <div class="hairline"></div>
+    <p class="narration clamp">${narration}</p>`;
   }
 }
 

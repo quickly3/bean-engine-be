@@ -156,6 +156,9 @@ asyncio.run(main())
 export class VideoAudioService {
   private readonly logger = new Logger(VideoAudioService.name);
 
+  /** 本服务所有 LLM 调用使用的模型，由 pipeline 在流程开始时设置 */
+  modelType: 'flash' | 'pro' = 'flash';
+
   constructor(
     private readonly configService: ConfigService,
     private readonly deepSeekService: DeepSeekService,
@@ -709,7 +712,8 @@ export class VideoAudioService {
     const resp = await this.deepSeekService.chatWithSystem({
       system: '你是严谨的中文视频字幕编辑，只输出合法 JSON。',
       message: `${VIDEO_SUBTITLE_SEGMENT_PROMPT}${JSON.stringify(payload)}`,
-      type: 'flash',
+      type: this.modelType,
+      label: 'AI 字幕切分',
     });
 
     const cleaned = resp

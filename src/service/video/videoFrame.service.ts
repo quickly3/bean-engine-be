@@ -45,6 +45,8 @@ export class VideoFrameService {
             script.date,
             framesDir,
             frames,
+            index + 1,
+            total,
           );
           this.logProgress(
             `截图 ${index + 1}/${total}`,
@@ -80,6 +82,8 @@ export class VideoFrameService {
                 script.date,
                 framesDir,
                 frames,
+                index + 1,
+                total,
               );
               done++;
               this.logProgress(
@@ -114,10 +118,15 @@ export class VideoFrameService {
     date: string,
     framesDir: string,
     frames: SceneFrame[],
+    sceneIndex?: number,
+    sceneTotal?: number,
   ): Promise<void> {
-    const html = renderSceneHtml(scene, date);
+    const html = renderSceneHtml(scene, date, sceneIndex, sceneTotal);
     await page.setContent(html, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() =>
+      (window as unknown as { __fitStage?: () => void }).__fitStage?.(),
+    );
 
     const framePath = path.join(framesDir, `${scene.id}.png`);
     await page.screenshot({ path: framePath });
@@ -149,6 +158,9 @@ export class VideoFrameService {
       );
       await page.setContent(html, { waitUntil: 'load' });
       await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() =>
+        (window as unknown as { __fitStage?: () => void }).__fitStage?.(),
+      );
       await page.screenshot({ path: coverPath });
     } finally {
       await browser.close();

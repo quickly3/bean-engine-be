@@ -46,7 +46,7 @@ export class VideoStageService {
   /** P1 取数：写入 raw.json */
   async fetchSource(date?: string): Promise<void> {
     const { day, workdir } = this.prepareWorkdir(date);
-    const source = await this.scriptService.fetchSource(20);
+    const source = await this.scriptService.fetchSource();
     const rawPath = path.join(workdir, 'raw.json');
     fs.writeFileSync(
       rawPath,
@@ -63,7 +63,7 @@ export class VideoStageService {
   /** P2 剧本改写：生成 script.json */
   async buildScript(date?: string): Promise<void> {
     const { day, workdir } = this.prepareWorkdir(date);
-    const source = await this.scriptService.fetchSource(20);
+    const source = await this.scriptService.fetchSource();
     const script = await this.scriptService.buildScript(source, day, workdir);
 
     console.log(`\n视频日期: ${script.date}`);
@@ -231,7 +231,7 @@ export class VideoStageService {
       console.log(`复用已有剧本: ${this.scriptPath(workdir)}`);
       return this.readScript(workdir);
     }
-    const source = await this.scriptService.fetchSource(20);
+    const source = await this.scriptService.fetchSource();
     return this.scriptService.buildScript(source, day, workdir);
   }
 

@@ -1,5 +1,6 @@
 import { Command, CommandRunner, Option } from 'nest-commander';
 import { exit } from 'process';
+import { VideoScriptService } from 'src/service/video/videoScript.service';
 import { VideoStageService } from 'src/service/video/videoStage.service';
 
 @Command({
@@ -8,7 +9,10 @@ import { VideoStageService } from 'src/service/video/videoStage.service';
     '生成 AI 日报讲解视频，或分步调试各阶段。使用 `yarn cli video:daily --help` 查看帮助，使用 `yarn cli video:daily -c <command>` 执行子命令；不传 -c 时执行全流程。',
 })
 export class VideoDailyCommand extends CommandRunner {
-  constructor(private readonly videoStageService: VideoStageService) {
+  constructor(
+    private readonly videoStageService: VideoStageService,
+    private readonly videoScriptService: VideoScriptService,
+  ) {
     super();
   }
 
@@ -24,6 +28,10 @@ export class VideoDailyCommand extends CommandRunner {
           await this.videoStageService.runAll(options?.date);
           break;
         // yarn cli video:daily -c fetch [--date 2026-12-01]
+        case 'fetchRaw':
+          await this.videoScriptService.fetchSourceRaw(true);
+          break;
+        // yarn cli video:daily -c fetchRaw
         case 'fetch':
           await this.videoStageService.fetchSource(options?.date);
           break;
