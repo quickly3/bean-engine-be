@@ -58,6 +58,10 @@ export class HacknewsCommand extends CommandRunner {
         case 'summarizeLatestAi':
           await this.summarizeLatestAi();
           break;
+        // yarn cli hacknews -c summarizeYesterdayAi
+        case 'summarizeYesterdayAi':
+          await this.summarizeYesterdayAi();
+          break;
         // npm run cli -- hacknews -- -c summarizeWorker
         case 'summarizeWorker':
           await this.summarizeWorker();
@@ -151,6 +155,7 @@ export class HacknewsCommand extends CommandRunner {
       '  npm run cli -- hacknews -- -c summarizeEnqueue --id 12345678',
     );
     console.log('  yarn cli hacknews -c summarizeLatestAi');
+    console.log('  yarn cli hacknews -c summarizeYesterdayAi');
     console.log('  npm run cli -- hacknews -- -c summarizeWorker');
     console.log('  npm run cli -- hacknews -- -c backfillDomain');
   }
@@ -190,6 +195,11 @@ export class HacknewsCommand extends CommandRunner {
       {
         name: 'summarizeLatestAi',
         description: '把最近 20 条 AI 类 HackerNews 新闻的摘要任务批量入队',
+      },
+      {
+        name: 'summarizeYesterdayAi',
+        description:
+          '把昨天所有缺少中文摘要的 AI 类 HackerNews 新闻的摘要任务批量入队',
       },
       {
         name: 'summarizeWorker',
@@ -256,6 +266,13 @@ export class HacknewsCommand extends CommandRunner {
     for (const job of result.jobs) {
       console.log(`  job=${job.id}, hackNewsId=${job.hackNewsId}`);
     }
+  }
+
+  /**
+   * 把昨天所有缺少中文摘要的 AI 类 HackerNews 新闻的摘要任务批量入队
+   */
+  private async summarizeYesterdayAi() {
+    await this.hackNewsSummaryBatchService.enqueueYesterdayAiWithoutSummary();
   }
 
   /**

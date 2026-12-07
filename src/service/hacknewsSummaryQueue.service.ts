@@ -43,6 +43,36 @@ export class HackNewsSummaryQueueService {
     return job;
   }
 
+  /**
+   * 批量入队：job 内容为 hackNews.id
+   * 先批量删除这些 hackNewsId 的历史任务记录，再一次性插入，避免逐条写库
+   */
+  async enqueueMany(hackNewsIds: number[]) {
+    if (hackNewsIds.length === 0) {
+      return [];
+    }
+
+    const { count } = await this.prisma.hackNewsSummaryJob.deleteMany({
+      where: {
+        hackNewsId: { in: hackNewsIds },
+        // 正在执行的 job 保留，避免 worker 更新状态时记录已被删除
+        status: { not: HackNewsSummaryJobStatus.PROCESSING },
+      },
+    });
+    if (count > 0) {
+      this.logger.log(
+        `已删除 ${hackNewsIds.length} 条新闻的历史任务记录 ${count} 条`,
+      );
+    }
+
+    const jobs = await this.prisma.hackNewsSummaryJob.createManyAndReturn({
+      data: hackNewsIds.map((hackNewsId) => ({ hackNewsId })),
+      select: { id: true, hackNewsId: true },
+    });
+    this.logger.log(`任务批量入队完成，共 ${jobs.length} 条`);
+    return jobs;
+  }
+
   async getJob(id: string) {
     return this.prisma.hackNewsSummaryJob.findUnique({ where: { id } });
   }

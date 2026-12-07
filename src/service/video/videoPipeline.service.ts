@@ -8,9 +8,12 @@ import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
 import { VideoComposeService } from './videoCompose.service';
 import { VideoMeta } from './video.types';
+import { DeepSeekService } from 'src/service/ai/deepseek.service';
 
 export interface RunVideoPipelineOptions {
   date?: string;
+  /** 本流程所有 LLM 调用使用的模型，默认 flash */
+  modelType?: 'flash' | 'pro';
 }
 
 @Injectable()
@@ -23,20 +26,56 @@ export class VideoPipelineService {
     private readonly audioService: VideoAudioService,
     private readonly frameService: VideoFrameService,
     private readonly composeService: VideoComposeService,
+    private readonly deepSeekService: DeepSeekService,
   ) {}
 
   /**
    * 执行 P1~P6 全流程，产出 mp4 与 meta.json
    */
   async run(options: RunVideoPipelineOptions = {}): Promise<VideoMeta> {
+    this.deepSeekService.resetTokenUsage();
+    try {
+      return await this.runPipeline(options);
+    } finally {
+      this.logTokenUsageSummary();
+    }
+  }
+
+  /** 打印本次流程的 AI token 用量汇总 */
+  private logTokenUsageSummary(): void {
+    const usage = this.deepSeekService.consumeTokenUsage();
+    if (!usage) {
+      this.logger.log('本次流程未使用 AI 接口，无 token 消耗');
+      return;
+    }
+    this.logger.log(
+      `===== AI Token 汇总：共 ${usage.calls} 次 LLM 调用，输入 ${usage.promptTokens} + 输出 ${usage.completionTokens} = 总计 ${usage.totalTokens} tokens =====`,
+    );
+    for (const line of usage.detail) {
+      this.logger.log(`[AI Token 明细] ${line}`);
+    }
+  }
+
+  private async runPipeline(
+    options: RunVideoPipelineOptions = {},
+  ): Promise<VideoMeta> {
     const date = options.date || moment().format('YYYY-MM-DD');
     const workdir = path.join(process.cwd(), 'output', 'videos', date);
     fs.mkdirSync(workdir, { recursive: true });
 
+    // 全流程统一的 LLM 模型：参数 > 配置 video.modelType > 默认 flash
+    // 直接写入各服务的 modelType 属性，服务内部所有 LLM 调用统一取该值
+    const modelType =
+      options.modelType ||
+      this.configService.get<'flash' | 'pro'>('video.modelType') ||
+      'flash';
+    this.scriptService.modelType = modelType;
+    this.audioService.modelType = modelType;
+
     const startedAt = Date.now();
     const stages = ['取数', '剧本改写', '配音', '画面截图', '封面', '合成质检'];
     this.logger.log(
-      `开始生成视频：${date}，共 ${stages.length} 个阶段，工作目录 ${workdir}`,
+      `开始生成视频：${date}，共 ${stages.length} 个阶段，LLM 模型 ${modelType}，工作目录 ${workdir}`,
     );
 
     let stageIndex = 0;
@@ -49,7 +88,7 @@ export class VideoPipelineService {
     };
 
     const source = await this.withRetry(nextStage(), () =>
-      this.scriptService.fetchSource(20),
+      this.scriptService.fetchSource(),
     );
     fs.writeFileSync(
       path.join(workdir, 'raw.json'),

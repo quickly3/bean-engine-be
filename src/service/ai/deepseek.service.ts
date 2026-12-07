@@ -1,4 +1,4 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import axios from 'axios';
@@ -14,9 +14,23 @@ const modelMap = {
   flash: 'deepseek-v4-flash',
   pro: 'deepseek-v4-pro',
 };
+
+interface TokenUsageEntry {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 @Injectable()
 export class DeepSeekService {
+  private readonly logger = new Logger(DeepSeekService.name);
+
   public openai: OpenAI;
+
+  /** 带 label 的 LLM 调用累计的 token 用量，用于统计一次流程的总消耗 */
+  private tokenUsage = new Map<string, TokenUsageEntry>();
+
   constructor(private readonly configService: ConfigService) {
     const dsKey = this.configService.get<string>('deepseek.DS_KEY');
     const dsUrl = this.configService.get<string>('deepseek.DS_URL');
@@ -63,8 +77,10 @@ export class DeepSeekService {
     message: string;
     type?: 'flash' | 'pro';
     thinking?: { type: 'disabled' | 'enabled' };
+    /** 用途标识，传入后打印该次调用的 token 用量并计入流程汇总 */
+    label?: string;
   }): Promise<string> {
-    const { system, message, type, thinking } = options;
+    const { system, message, type, thinking, label } = options;
 
     const model = type ? modelMap[type] : modelMap.flash;
 
@@ -88,7 +104,75 @@ export class DeepSeekService {
 
     const content = _.get(resp, 'choices[0].message.content', '');
 
+    this.recordTokenUsage(label, _.get(resp, 'usage'));
+
     return content;
+  }
+
+  /**
+   * 记录并打印单次 LLM 调用的 token 用量（仅带 label 的调用计入统计）
+   */
+  private recordTokenUsage(label: string | undefined, usage: unknown): void {
+    if (!label) {
+      return;
+    }
+    const promptTokens = Number(_.get(usage, 'prompt_tokens')) || 0;
+    const completionTokens = Number(_.get(usage, 'completion_tokens')) || 0;
+    const reasoningTokens =
+      Number(_.get(usage, 'completion_tokens_details.reasoning_tokens')) || 0;
+    const totalTokens =
+      Number(_.get(usage, 'total_tokens')) || promptTokens + completionTokens;
+
+    this.logger.log(
+      `[AI Token] ${label}：输入 ${promptTokens}，输出 ${completionTokens}（含思考 ${reasoningTokens}），合计 ${totalTokens} tokens`,
+    );
+
+    const entry =
+      this.tokenUsage.get(label) ||
+      ({ calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 } as TokenUsageEntry);
+    entry.calls += 1;
+    entry.promptTokens += promptTokens;
+    entry.completionTokens += completionTokens;
+    entry.totalTokens += totalTokens;
+    this.tokenUsage.set(label, entry);
+  }
+
+  /** 清空 token 用量统计（通常在开始一次流程前调用） */
+  resetTokenUsage(): void {
+    this.tokenUsage.clear();
+  }
+
+  /**
+   * 汇总并清空 token 用量统计；没有记录时返回 null
+   */
+  consumeTokenUsage(): {
+    calls: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    detail: string[];
+  } | null {
+    if (this.tokenUsage.size === 0) {
+      return null;
+    }
+
+    const detail: string[] = [];
+    let calls = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
+    let totalTokens = 0;
+    for (const [label, entry] of this.tokenUsage) {
+      calls += entry.calls;
+      promptTokens += entry.promptTokens;
+      completionTokens += entry.completionTokens;
+      totalTokens += entry.totalTokens;
+      detail.push(
+        `${label}（${entry.calls} 次）：输入 ${entry.promptTokens}，输出 ${entry.completionTokens}，合计 ${entry.totalTokens}`,
+      );
+    }
+    this.tokenUsage.clear();
+
+    return { calls, promptTokens, completionTokens, totalTokens, detail };
   }
 
   // ==================== 网页搜索与抓取（Search & Fetch）====================

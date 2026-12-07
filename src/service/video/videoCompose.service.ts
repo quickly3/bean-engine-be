@@ -12,8 +12,9 @@ import {
 const FPS = 30;
 // ffmpeg subtitles 滤镜的 ASS 坐标系默认为 384x288，FontSize 会按 3.75 倍缩放到 1080p
 // FontSize=18 实际约 67px；WrapStyle=2 禁止自动换行，配合单条 16 字上限保证字幕永远单行
+// 画面为浅色纸底（杂志编辑风），字幕用深色字、无描边；底部中央为字幕净空区
 const SUBTITLE_STYLE =
-  'FontName=Microsoft YaHei,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=1,Shadow=0,Alignment=2,MarginV=16,WrapStyle=2';
+  'FontName=Microsoft YaHei,FontSize=18,PrimaryColour=&H00141414,OutlineColour=&H00000000,BorderStyle=1,Outline=0,Shadow=0,Alignment=2,MarginV=16,WrapStyle=2';
 
 export interface ComposeResult {
   videoPath: string;
