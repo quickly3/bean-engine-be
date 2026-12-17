@@ -93,12 +93,8 @@ export class DeepSeekService {
       messages,
       model,
       stream: false,
-      thinking: { type: 'disabled' },
+      thinking: thinking || { type: 'disabled' },
     };
-
-    if (thinking) {
-      delete _options.thinking;
-    }
 
     const resp = await this.openai.chat.completions.create(_options);
 
@@ -129,7 +125,12 @@ export class DeepSeekService {
 
     const entry =
       this.tokenUsage.get(label) ||
-      ({ calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 } as TokenUsageEntry);
+      ({
+        calls: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+      } as TokenUsageEntry);
     entry.calls += 1;
     entry.promptTokens += promptTokens;
     entry.completionTokens += completionTokens;

@@ -23,14 +23,23 @@ const SCENE_TYPES: VideoSceneType[] = [
   'article',
   'summary',
   'outro',
+  'flash',
+  'stat',
+  'quote',
+  'compare',
+  'timeline',
+  'steps',
 ];
 
-const SUMMARY_INPUT_MAX_LENGTH = 1800;
+const SUMMARY_INPUT_MAX_LENGTH = 2400;
+
+/** 单期视频最多入选的新闻条数：深讲 2~3 + 快拍其余，场景总数可控 */
+const MAX_SELECTED_NEWS = 15;
 
 // 结构化摘要"内容概述"段的最短可用长度，低于此值回退为整体截断
 const SUMMARY_OVERVIEW_MIN_LENGTH = 200;
 
-const MAX_SCRIPT_ATTEMPTS = 3;
+const MAX_SCRIPT_ATTEMPTS = 4;
 
 // 提示词禁止的指代词与承接词，命中说明模型违反了指代规则
 export const BANNED_REFERENCE_PATTERN =
@@ -42,6 +51,9 @@ export class VideoScriptService {
 
   /** 本服务所有 LLM 调用使用的模型，由 pipeline 在流程开始时设置 */
   modelType: 'flash' | 'pro' = 'flash';
+
+  /** 是否开启 LLM thinking 模式，由 pipeline 在流程开始时设置，默认开启 */
+  thinking = true;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -81,7 +93,7 @@ export class VideoScriptService {
   }
 
   /**
-   * P1：取最近 limit 条有中文摘要的 HackNews
+   * P1：取昨日全部有中文摘要的 AI 应用类 HackNews
    */
   async fetchSource(): Promise<VideoSource> {
     const rows = await this.fetchSourceRaw();
@@ -115,28 +127,13 @@ export class VideoScriptService {
       finalItems = items;
     }
 
-    const grouped = new Map<string, VideoSourceItem[]>();
-    for (const item of finalItems) {
-      const key = item.category || '其他';
-      const list = grouped.get(key) || [];
-      list.push(item);
-      grouped.set(key, list);
-    }
-
-    const byCategory = [...grouped.entries()].map(([name, list]) => ({
-      name,
-      items: list,
-    }));
-
     const top = [...finalItems]
       .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
       .slice(0, 3);
 
-    this.logger.log(
-      `取数完成：${finalItems.length}/${items.length} 条新闻，${byCategory.length} 个分类`,
-    );
+    this.logger.log(`取数完成：${finalItems.length}/${items.length} 条新闻`);
 
-    return { total: finalItems.length, items: finalItems, byCategory, top };
+    return { total: finalItems.length, items: finalItems, top };
   }
 
   /**
@@ -157,6 +154,7 @@ export class VideoScriptService {
         system: '你是严谨的科技视频选题编辑，只输出合法 JSON。',
         message: `${VIDEO_NEWS_FILTER_PROMPT}${JSON.stringify(payload)}`,
         type: this.modelType,
+        thinking: this.thinking ? { type: 'enabled' } : undefined,
         label: 'AI 筛选新闻',
       });
 
@@ -168,7 +166,7 @@ export class VideoScriptService {
             .map((id) => Number(id))
             .filter((id) => Number.isInteger(id) && validIds.has(id)),
         ),
-      ];
+      ].slice(0, MAX_SELECTED_NEWS);
       this.logger.log(`AI 筛选完成：保留 ${ids.length}/${items.length} 条`);
       return ids;
     } catch (error) {
@@ -177,7 +175,7 @@ export class VideoScriptService {
           error instanceof Error ? error.message : 'unknown error'
         }`,
       );
-      return items.map((item) => item.id);
+      return items.slice(0, MAX_SELECTED_NEWS).map((item) => item.id);
     }
   }
 
@@ -212,7 +210,7 @@ export class VideoScriptService {
 
     for (let attempt = 1; attempt <= MAX_SCRIPT_ATTEMPTS; attempt++) {
       const feedback = violations.length
-        ? `\n\n上一次输出违反了指代规则，以下片段包含禁用的指代词或承接词，必须改写为完整名称：\n${violations.join(
+        ? `\n\n上一次输出违反了以下规则，必须全部修复：\n${violations.join(
             '\n',
           )}\n请修复上述问题，重新输出完整 JSON，结构与字段保持不变。`
         : '';
@@ -221,6 +219,7 @@ export class VideoScriptService {
         system: '你是严谨的中文科技播讲稿编辑，只输出合法 JSON。',
         message: `${VIDEO_SCRIPT_PROMPT}${JSON.stringify(payload)}${feedback}`,
         type: this.modelType,
+        thinking: this.thinking ? { type: 'enabled' } : undefined,
         label: `播讲稿生成（第 ${attempt} 次）`,
       });
 
@@ -235,13 +234,16 @@ export class VideoScriptService {
         title: this.asText(parsed.title) || `Hacknews AI日报 · ${date}`,
         scenes,
       };
-      violations = this.findReferenceViolations(script);
+      violations = [
+        ...this.findReferenceViolations(script),
+        ...this.findStructureViolations(script),
+      ];
 
       if (violations.length === 0) {
         break;
       }
       this.logger.warn(
-        `第 ${attempt} 次生成命中 ${violations.length} 处指代问题，重试...`,
+        `第 ${attempt} 次生成命中 ${violations.length} 处规则问题，重试...`,
       );
     }
 
@@ -250,7 +252,7 @@ export class VideoScriptService {
     }
     if (violations.length > 0) {
       this.logger.warn(
-        `重试 ${MAX_SCRIPT_ATTEMPTS} 次后仍有 ${violations.length} 处指代问题，采用最后一次结果`,
+        `重试 ${MAX_SCRIPT_ATTEMPTS} 次后仍有 ${violations.length} 处规则问题，采用最后一次结果`,
       );
     }
 
@@ -389,6 +391,108 @@ export class VideoScriptService {
             ].join('、')}`,
           );
         }
+      }
+    }
+    return out;
+  }
+
+  /** 深讲版式（需要完整讲解的场景类型） */
+  private static readonly DEEP_DIVE_TYPES: VideoSceneType[] = [
+    'article',
+    'stat',
+    'quote',
+    'compare',
+    'timeline',
+    'steps',
+  ];
+
+  private static readonly DEEP_DIVE_MAX_NARRATION = 70;
+  private static readonly FLASH_MAX_NARRATION = 70;
+  private static readonly MAX_DEEP_DIVES = 3;
+  private static readonly MAX_SUMMARIES = 2;
+
+  /**
+   * 结构校验：深讲数量、各版式 narration 长度上限。
+   * 长度是听感与总时长的硬约束，超限直接进反馈重试闭环。
+   */
+  private findStructureViolations(script: VideoScript): string[] {
+    const out: string[] = [];
+    const deepTypes = VideoScriptService.DEEP_DIVE_TYPES;
+    const deepDives = script.scenes.filter((scene) =>
+      deepTypes.includes(scene.type),
+    );
+    const summaries = script.scenes.filter((scene) => scene.type === 'summary');
+
+    if (deepDives.length > VideoScriptService.MAX_DEEP_DIVES) {
+      out.push(
+        `头条深讲共 ${deepDives.length} 个场景（${deepDives
+          .map((scene) => scene.id)
+          .join(
+            '、',
+          )}），超过 3 个上限。深讲以外的新闻一律改为 flash 快拍场景（narration 60 字内），重新输出完整 JSON。`,
+      );
+    }
+    if (summaries.length > VideoScriptService.MAX_SUMMARIES) {
+      out.push(
+        `趋势总结共 ${summaries.length} 个场景，超过 2 个上限，请合并后重新输出完整 JSON。`,
+      );
+    }
+
+    // 重复新闻检测：同一新闻重复出现会直接讲两遍
+    const seen = new Map<string, string>();
+    for (const scene of script.scenes) {
+      const key = scene.heading.replace(/\s+/g, '');
+      if (key && seen.has(key)) {
+        out.push(
+          `场景 ${scene.id}（${scene.type}）heading 与场景 ${seen.get(key)} 重复："${scene.heading}"。每条新闻全片只能出现一次，请把重复场景替换为尚未讲过的入选新闻的快拍，或直接删除该场景，重新输出完整 JSON。`,
+        );
+      } else if (key) {
+        seen.set(key, scene.id);
+      }
+    }
+    for (const scene of script.scenes) {
+      const length = [...scene.narration].length;
+      if (
+        deepTypes.includes(scene.type) &&
+        length > VideoScriptService.DEEP_DIVE_MAX_NARRATION
+      ) {
+        out.push(
+          `深讲场景 ${scene.id}（${scene.type}）narration ${length} 字，超过 60 字上限，深讲主内容必须写在 bullets 里，narration 只讲大意和结论。`,
+        );
+      }
+      if (scene.type === 'article') {
+        if (scene.bullets.length < 4 || scene.bullets.length > 8) {
+          out.push(
+            `深讲场景 ${scene.id}（article）bullets 共 ${scene.bullets.length} 条，必须是 4~8 条（每条不超过 60 字，带完整主语），把摘要里的细节尽量都写进画面要点。`,
+          );
+        }
+      }
+      if (scene.type === 'timeline' || scene.type === 'steps') {
+        if (scene.bullets.length < 3 || scene.bullets.length > 6) {
+          out.push(
+            `深讲场景 ${scene.id}（${scene.type}）bullets 共 ${scene.bullets.length} 条，必须是 3~6 条，内容写得更具体、写清谁做了什么。`,
+          );
+        }
+      }
+      if (
+        scene.type === 'article' ||
+        scene.type === 'timeline' ||
+        scene.type === 'steps'
+      ) {
+        const long = scene.bullets.find((bullet) => [...bullet].length > 60);
+        if (long) {
+          out.push(
+            `深讲场景 ${scene.id}（${scene.type}）有 bullets 超过 60 字："${long.slice(0, 30)}…"，请压缩后重新输出完整 JSON。`,
+          );
+        }
+      }
+      if (
+        scene.type === 'flash' &&
+        length > VideoScriptService.FLASH_MAX_NARRATION
+      ) {
+        out.push(
+          `快拍场景 ${scene.id}（flash）narration ${length} 字，超过 60 字上限，请压缩为一句话事实加半句评价。`,
+        );
       }
     }
     return out;

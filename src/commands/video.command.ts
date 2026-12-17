@@ -25,13 +25,13 @@ export class VideoDailyCommand extends CommandRunner {
         // yarn cli video:daily
         case undefined:
         case 'all':
-          await this.videoStageService.runAll(options?.date);
+          await this.videoStageService.runAll(options?.date, options?.thinking);
           break;
-        // yarn cli video:daily -c fetch [--date 2026-12-01]
+        // yarn cli video:daily -c fetchRaw [--date 2026-12-01]
         case 'fetchRaw':
           await this.videoScriptService.fetchSourceRaw(true);
           break;
-        // yarn cli video:daily -c fetchRaw
+        // yarn cli video:daily -c fetch
         case 'fetch':
           await this.videoStageService.fetchSource(options?.date);
           break;
@@ -101,6 +101,14 @@ export class VideoDailyCommand extends CommandRunner {
   }
 
   @Option({
+    flags: '--thinking',
+    description: '开启 AI thinking 模式（全流程默认开启）',
+  })
+  getThinking(val: boolean): boolean {
+    return val === true;
+  }
+
+  @Option({
     flags: '-s, --scene [scene]',
     description:
       '仅处理指定场景 ID（用于 segment/audio/frames 子命令），例如 s01',
@@ -141,6 +149,9 @@ export class VideoDailyCommand extends CommandRunner {
     );
     console.log('  yarn cli video:daily -c cover --date 2026-12-01');
     console.log('  yarn cli video:daily -c compose --date 2026-12-01');
+    console.log(
+      '  yarn cli video:daily --date 2026-12-01 --thinking  # 全流程 + thinking 模式',
+    );
     console.log('  yarn cli video:daily -c all --date 2026-12-01');
   }
 
@@ -152,8 +163,13 @@ export class VideoDailyCommand extends CommandRunner {
           '执行全流程（默认行为，不传 -c 时等价），可通过 --date 指定日期',
       },
       {
+        name: 'fetchRaw',
+        description: '调试：拉取昨日原始新闻行写入 output/video-news.json',
+      },
+      {
         name: 'fetch',
-        description: 'P1 取数：取最近 20 条有中文摘要的新闻并写入 raw.json',
+        description:
+          'P1 取数：取昨日 AI 应用类有中文摘要的新闻，AI 筛选后写入 raw.json',
       },
       {
         name: 'script',

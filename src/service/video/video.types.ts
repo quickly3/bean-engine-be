@@ -14,7 +14,6 @@ export interface VideoSourceItem {
 export interface VideoSource {
   total: number;
   items: VideoSourceItem[];
-  byCategory: { name: string; items: VideoSourceItem[] }[];
   top: VideoSourceItem[];
 }
 
@@ -24,7 +23,19 @@ export type VideoSceneType =
   | 'list'
   | 'article'
   | 'summary'
-  | 'outro';
+  | 'outro'
+  /** 快拍：单条新闻微场景，heading + 短 narration，无 bullets */
+  | 'flash'
+  /** 大数字版式：bullets[0] 为数字本身，bullets[1] 为数字含义 */
+  | 'stat'
+  /** 引言版式：bullets[0] 为引言原句，bullets[1] 为说话人与身份 */
+  | 'quote'
+  /** 对比版式：bullets 每条为"标题|说明"，左右两栏 */
+  | 'compare'
+  /** 时间线版式：bullets 每条为"时间|事件" */
+  | 'timeline'
+  /** 步骤版式：bullets 每条为一个动词开头的步骤短句 */
+  | 'steps';
 
 /** P2 产出的单场景分镜 */
 export interface VideoScene {
@@ -69,6 +80,14 @@ export interface SceneFrame {
   framePath: string;
 }
 
+export interface TokenUsageSummary {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  detail: string[];
+}
+
 export interface VideoMeta {
   date: string;
   videoPath: string;
@@ -77,6 +96,8 @@ export interface VideoMeta {
   sourceCount: number;
   voice: string;
   elapsedMs: number;
+  /** 全流程 AI token 用量汇总，未使用 AI 接口时缺省 */
+  tokenUsage?: TokenUsageSummary;
 }
 
 /** 场景音频结束后追加的呼吸停顿（秒），画面与字幕共用 */

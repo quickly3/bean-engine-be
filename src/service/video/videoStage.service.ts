@@ -31,9 +31,9 @@ export class VideoStageService {
     private readonly composeService: VideoComposeService,
   ) {}
 
-  /** 全流程 */
-  async runAll(date?: string): Promise<void> {
-    const meta = await this.videoPipelineService.run({ date });
+  /** 全流程（默认开启 thinking 模式） */
+  async runAll(date?: string, thinking = true): Promise<void> {
+    const meta = await this.videoPipelineService.run({ date, thinking });
 
     console.log(`\n视频日期: ${meta.date}`);
     console.log(`新闻数量: ${meta.sourceCount}`);
@@ -41,6 +41,14 @@ export class VideoStageService {
     console.log(`视频时长: ${meta.duration.toFixed(1)}s`);
     console.log(`视频文件: ${meta.videoPath}`);
     console.log(`生成耗时: ${(meta.elapsedMs / 1000).toFixed(1)}s`);
+    const usage = meta.tokenUsage;
+    console.log(
+      usage
+        ? `Token 消耗: 共 ${usage.calls} 次 LLM 调用，输入 ${
+            usage.promptTokens
+          } + 输出 ${usage.completionTokens} = 总计 ${usage.totalTokens} tokens`
+        : 'Token 消耗: 0（未使用 AI 接口）',
+    );
   }
 
   /** P1 取数：写入 raw.json */
@@ -56,7 +64,6 @@ export class VideoStageService {
 
     console.log(`\n视频日期: ${day}`);
     console.log(`新闻数量: ${source.total}`);
-    console.log(`分类数量: ${source.byCategory.length}`);
     console.log(`文件路径: ${rawPath}`);
   }
 

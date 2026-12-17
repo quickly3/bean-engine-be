@@ -53,7 +53,7 @@ export class HackNewsSummaryBatchService {
     const news = await this.prisma.hackNews.findMany({
       select: { id: true },
       where: {
-        category: HACKNEWS_CATEGORY.AI_APPLICATION,
+        category: HACKNEWS_CATEGORY.DEV_TOOLS_ECOSYSTEM,
         createdAt: {
           gte: yesterday.startOf('day').toDate(),
           lte: yesterday.endOf('day').toDate(),
