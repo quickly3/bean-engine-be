@@ -28,7 +28,7 @@
 
 ## 1. 目标
 
-把数据库中昨日已生成中文摘要（`summary_cn`）的 HackNews AI 应用类新闻，自动转成一条 1920×1080、中文配音 + 烧录字幕的讲解视频（目标时长 1.5~4 分钟），以"边听边读"为结构：深讲场景主内容写在画面要点里让观众自读，口播只讲大意与结论；快拍场景以听为主。
+把数据库中昨日已生成中文摘要（`summary_cn`）的 HackNews AI 应用类新闻，自动转成一条 1920×1080、中文配音 + 烧录字幕的讲解视频（目标时长 1.5~4 分钟），以"边听边读"为结构：每条新闻场景主内容写在画面要点里让观众自读，口播只讲大意与结论；信息量少的 flash 场景以听为主。
 
 设计原则：**以音频真实时长驱动画面时长**（画面 = 音频时长 + 停顿），从源头避免音画不同步。
 
@@ -46,6 +46,7 @@
 | `--date`        | 视频日期 `YYYY-MM-DD`，不传用当天                                                       |
 | `--thinking`    | 开启 LLM thinking 模式（全流程默认开启；分步子命令不受此选项控制，pipeline 直跑默认关闭） |
 | `-s, --scene`   | 仅处理指定场景 id（`segment`/`audio`/`frames` 可用），如 `s01`                    |
+| `-f, --from`    | 全流程从指定阶段开始执行：`fetch`/`script`/`audio`/`frames`/`cover`/`compose` 或 `1~6`，跳过之前的阶段并复用已有产物 |
 
 子命令：
 
@@ -62,13 +63,15 @@
 | `compose`     | P5/P6   | 复用已有截图、配音、字幕合成成片并质检；缺产物时报错并提示先执行对应子命令       |
 | `help`        | —      | 打印帮助                                                                         |
 
+示例：只调整了语速后，可从配音阶段重跑后续流程：`yarn cli video:daily --date 2026-12-17 --from audio`（等价于 `--from 3`）。
+
 ---
 
 ## 3. 全流程编排（`runAll` → `VideoPipelineService.run`）
 
 1. 重置并开启 LLM token 统计。
 2. 统一 LLM 设置：`modelType`（pipeline 调用参数 > 配置 `video.modelType` > 默认 `flash`）与 `thinking` 写入 script / audio 两个服务，其内部所有 LLM 调用统一使用。
-3. 依次执行 6 个阶段：**取数 → 剧本改写 → 配音 → 画面截图 → 封面 → 合成质检**。
+3. 依次执行 6 个阶段：**取数 → 剧本改写 → 配音 → 画面截图 → 封面 → 合成质检**；传 `--from` 时从指定阶段开始，跳过的阶段直接复用工作目录中已有产物（`raw.json`、`script.json`、`audio/*.mp3` + `*.srt`、`frames/*.png`），缺少所需产物时直接报错并提示先执行对应阶段。
 4. 每个阶段失败自动**重试 1 次**（`withRetry`），再失败则整个流程失败退出。
 5. 成功后写 `meta.json`（date、videoPath、duration、sceneCount、sourceCount、voice、elapsedMs、tokenUsage）。
 6. 打印 token 用量汇总（调用次数、输入/输出/总 tokens、逐调用明细）。
@@ -118,22 +121,24 @@
 
 1. **指代规则**：`BANNED_REFERENCE_PATTERN` 扫描 narration 与 bullets，命中"它/它们/这家/这款/该产品/上述/上一条/前面提到/接下来我们看"等即违规。
 2. **结构规则**：
-   - 深讲场景（article/stat/quote/compare/timeline/steps）**≤ 3 个**；
    - 趋势总结（summary）**≤ 2 个**；
    - heading 去空白后不得重复（同一新闻全片只讲一次）；
-   - 深讲/快拍 `narration` 长度 > **70 字**违规（提示词要求 ≤ 60 字，代码容忍到 70）；
-   - `article` bullets 4~8 条且每条 ≤ 60 字；`timeline`/`steps` bullets 3~6 条且每条 ≤ 60 字。
+   - 新闻场景（article/stat/quote/compare/timeline/steps/flash/bento/metrics/factsheet/checklist）`narration` 长度 > **70 字**违规（提示词要求 ≤ 60 字，代码容忍到 70）；
+   - `article` bullets 4~8 条且每条 ≤ 60 字；`timeline`/`steps` bullets 3~6 条且每条 ≤ 60 字；`flash` bullets 2~4 条且每条 ≤ 60 字；`stat` bullets 3~5 条（主数字、含义、支撑要点），支撑要点每条 ≤ 60 字；`quote` bullets 3~5 条（引言、说话人、背景要点），背景要点每条 ≤ 60 字；`summary` bullets 4~6 条（核心判断 + 支撑信号/证据），每条 ≤ 60 字；
+   - 结构化卡片版式条数与字段校验：`bento` 4~6 条且每条"标签|正文"、`metrics` 3~4 条且每条"数值|指标名|说明"、`factsheet` 4~8 条且每条"字段|内容"、`checklist` 3~5 条且每条"标题|说明"，且每条 ≤ 60 字。
 
 ### 5.4 提示词核心需求（`VIDEO_SCRIPT_PROMPT`，验收口径）
 
 - **指代与命名（最高优先级）**：禁代词；首次提及必须写完整名称并交代归属（"OpenAI 的 Sora"）；每个场景独立成篇，禁回指前文，允许向前留扣子；bullets 必须是"谁 + 做了什么"的完整短句。
 - **数字与事实**：只依据 summary 转述，不臆造；英文数量缩写 B=十亿、M=百万、K=千，先换算数量级再逐位读出，拿不准就改用概数；信息不足直接舍弃该条新闻。
+- **口播读法（仅 narration，bullets 保留书面写法）**：数字一律转中文口语，不出现阿拉伯数字、百分号、货币符号和英文单位（52%→"百分之五十二"，$1.2B→"十二亿美元"，3x→"三倍"，1/3→"三分之一"，3.14→"三点一四"，10-20→"十到二十"），长数字优先改概数；片头固定日期句沿用阿拉伯数字写法。专有名词按中文习惯读：通用缩写用中文全称（LLM→"大语言模型"，API→"接口"，SDK→"开发工具包"，UI→"界面"）；版本号/连字符/斜杠口语化（GPT-5→"GPT 五"，A/B→"A、B"）；生僻缩写不逐字母拼读、不念括号下划线；无通行中文说法的英文名保留原名并补一句身份说明。
 - **口语化**：短句（一句尽量 ≤ 20 字）、双音词、主动语态、口语引导词每场景 ≤ 1 处；禁书面连接词；不念 URL/emoji/markdown。
-- **结构**：片头 1（title）→ 头条深讲 2~3（article/stat/quote/compare/timeline/steps）→ 其余新闻快拍 1 条 1 场（flash/stat/quote）→ 趋势总结 1~2（summary）→ 片尾 1（outro）；禁止多条新闻合并罗列的场景。
-- **版式选择**：按摘要特征选型（突出数字→stat；金句/观点→quote；对比→compare；时间线→timeline；步骤/流程→steps；叙述→article/flash）；compare/timeline/steps 只用于深讲；bullets 字段约定（stat 恰 2 条"数字|含义"，quote 恰 2 条"引言|说话人，身份"，compare 每条"标题|说明"，timeline 每条"时间|事件"，steps 每条动词开头 ≤ 40 字）。
-- **片头**：第一句固定"今天是{X年X月X日}，欢迎收看Hacknews AI日报"；随后按四模板之一抛钩子（数据冲击/反常识/悬念提问/趋势悬念），除这句外禁止寒暄。
-- **承接**：深讲之间留半句扣子，最后一条深讲不留；快拍之间不留。
-- **趋势总结**：必须提炼规律或给出新判断，不得复述新闻。
+- **结构**：片头 1（title）→ 每条新闻一个场景（article/stat/quote/compare/timeline/steps/flash/bento/metrics/factsheet/checklist，不再区分头条深讲与快拍）→ 趋势总结 1~2（summary）→ 片尾 1（outro）；禁止多条新闻合并罗列的场景。
+- **版式选择**：AI 根据 `summaryCn` 内容特征自行决定 type 并按该 type 的 bullets 数据格式输出：并列看点/特性/反应→bento；3~4 个可对比数字指标→metrics；规格/定价/版本等字段-值→factsheet；建议/风险/行动清单→checklist；单一突出数字→stat；金句/观点→quote；对比→compare；时间线→timeline；步骤/流程→steps；叙述→article；信息较少、只能提炼 2~4 条要点→flash。全片版式尽量多样，同一版式不连续超过 2 次，不要整片都用 article/flash；摘要细节丰富、值得展示 4 条以上信息点时优先用卡片式版式。
+- **bullets 数据格式**：bento 每条"标签|正文"（标签 ≤ 8 字、正文 ≤ 50 字）；metrics 每条"数值|指标名|说明"（指标名 ≤ 12 字、说明 ≤ 30 字）；factsheet 每条"字段|内容"（字段 ≤ 8 字、内容 ≤ 50 字）；checklist 每条"标题|说明"（标题 ≤ 10 字、说明 ≤ 50 字）；stat 3~5 条（第 1 条主数字、第 2 条含义、第 3~5 条支撑要点 ≤ 60 字）；quote 3~5 条（第 1 条引言、第 2 条"说话人，身份"、第 3~5 条背景要点 ≤ 60 字）；summary 4~6 条（第 1 条核心判断 ≤ 50 字，第 2~6 条支撑信号或证据 ≤ 60 字）；compare 每条"标题|说明"；timeline 每条"时间|事件"；steps 每条动词开头 ≤ 40 字；flash 2~4 条具体事实。
+- **画面详情**：摘要详情（内容概述、关键要点/特性、数据、机制、对比、风险与局限等）尽量多提取进 bullets，信息丰富时 article 写满 6~8 条；narration 只讲大意，不因展示详情而拉长口播。
+- **片头**：只有一句固定开场白"今天是{X年X月X日}，欢迎收看Hacknews AI日报"；不设钩子/悬念/趋势预告，也不加其他寒暄，开场白后直接进入第一条新闻。
+- **趋势总结**：必须提炼规律或给出新判断，不得复述新闻；核心判断写在 bullets 第 1 条，第 2~6 条用具体信号或证据支撑，不能只写一行标题。
 - **片尾**：一句明日预告/悬念 + 一句观众引导，禁收尾套话。
 - narration 总字数目标 600~900 字。
 
@@ -146,7 +151,7 @@
 ### 6.1 配音（edge-tts）
 
 - 通过 Python 子进程调用 `edge_tts`（内嵌脚本），`boundary="WordBoundary"` 同步采集**词级时间戳**（存 `audio/{id}.mp3.words.json`）。
-- 配置：音色 `video.voice`（默认 `zh-CN-XiaohanNeural`）、备选音色 `video.fallbackVoice`（默认 `zh-CN-XiaoyiNeural`）、语速 `video.rate`（默认 `+8%`）、并发 `video.concurrency`（默认 4）。
+- 配置：音色 `video.voice`（默认 `zh-CN-XiaohanNeural`）、备选音色 `video.fallbackVoice`（默认 `zh-CN-XiaoyiNeural`）、语速 `video.rate`（默认 `+0%`）、并发 `video.concurrency`（默认 4）。
 - 重试：单音色最多 3 次（退避 2s×次数，单次超时 120s）；主音色 3 次全败 → 切备选音色再来 3 次；仍失败则该阶段失败。
 - 各场景 mp3 写入 `audio/{id}.mp3`，narration 文本副本 `{id}.mp3.txt`。
 
@@ -185,7 +190,9 @@
 - 并发模式（`video.concurrency` > 1）：多 Page 同时渲染；并发 = 1 时逐张渲染且每张间隔 `video.sceneDelayMs`（默认 800ms，便于观察）。
 - 浏览器可执行文件选择顺序：`video.chromiumExecutable` 显式配置 > 有头模式用本机 ms-playwright 完整版 Chromium（headless shell 不支持有头）> 无头模式用项目 `.browsers` 下的 headless shell。
 - `video.headless` 控制是否有头（默认 true）。
-- 场景版式由 `scene.template.ts` 按 `scene.type` 渲染（title/bullets/list/article/summary/outro/flash/stat/quote/compare/timeline/steps）。
+- 场景版式由 `scene.template.ts` 按 `scene.type` 渲染（title/bullets/list/article/summary/outro/flash/stat/quote/compare/timeline/steps/bento/metrics/factsheet/checklist）；`article`/`flash` 采用双栏编号卡片（`.briefgrid`），bento 为便当格卡片、metrics 为指标卡、factsheet 为字段表、checklist 为对勾清单卡；`stat` 为左数字/右支撑要点的双栏结构；`quote` 为左引文/右背景要点的双栏结构；`summary` 为顶部标题 + 核心判断条 + 支撑信号卡片的趋势板。
+- 全局字体使用 `Noto Sans SC`（思源黑体）为主字体，`Microsoft YaHei` 兜底；不使用斜体字。
+- 场景模板只渲染 heading/subheading/bullets 等画面元素，不渲染 `narration` 文本；`narration` 仅通过 P5 底部烧录字幕呈现。
 
 ---
 
@@ -252,7 +259,7 @@ output/videos/{date}/
 | `video.python`             | `VIDEO_PYTHON`              | `python`                 | edge-tts 的 Python 解释器            |
 | `video.voice`              | `VIDEO_VOICE`               | `zh-CN-XiaohanNeural`    | 主音色                               |
 | `video.fallbackVoice`      | `VIDEO_FALLBACK_VOICE`      | `zh-CN-XiaoyiNeural`     | 备选音色                             |
-| `video.rate`               | `VIDEO_TTS_RATE`            | `+8%`                    | 语速                                 |
+| `video.rate`               | `VIDEO_TTS_RATE`            | `+0%`                    | 语速                                 |
 | `video.chromiumExecutable` | `VIDEO_CHROMIUM_EXECUTABLE` | —                         | Chromium 路径显式指定                |
 | `video.headless`           | `VIDEO_HEADLESS`            | `true`（`false` 除外） | 是否无头                             |
 | `video.sceneDelayMs`       | `VIDEO_SCENE_DELAY_MS`      | `800`                    | 逐张渲染模式间隔                     |

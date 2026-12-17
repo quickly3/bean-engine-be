@@ -66,7 +66,7 @@ export default () => {
       python: process.env.VIDEO_PYTHON || 'python',
       voice: process.env.VIDEO_VOICE || 'zh-CN-XiaohanNeural',
       fallbackVoice: process.env.VIDEO_FALLBACK_VOICE || 'zh-CN-XiaoyiNeural',
-      rate: process.env.VIDEO_TTS_RATE || '+8%',
+      rate: process.env.VIDEO_TTS_RATE || '+0%',
       chromiumExecutable: process.env.VIDEO_CHROMIUM_EXECUTABLE,
       headless: process.env.VIDEO_HEADLESS !== 'false',
       sceneDelayMs: parseInt(process.env.VIDEO_SCENE_DELAY_MS, 10) || 800,
