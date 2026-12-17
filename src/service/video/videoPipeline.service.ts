@@ -7,13 +7,15 @@ import { VideoScriptService } from './videoScript.service';
 import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
 import { VideoComposeService } from './videoCompose.service';
-import { VideoMeta } from './video.types';
+import { VideoMeta, TokenUsageSummary } from './video.types';
 import { DeepSeekService } from 'src/service/ai/deepseek.service';
 
 export interface RunVideoPipelineOptions {
   date?: string;
   /** 本流程所有 LLM 调用使用的模型，默认 flash */
   modelType?: 'flash' | 'pro';
+  /** 是否开启 LLM thinking 模式，默认关闭 */
+  thinking?: boolean;
 }
 
 @Injectable()
@@ -35,15 +37,17 @@ export class VideoPipelineService {
   async run(options: RunVideoPipelineOptions = {}): Promise<VideoMeta> {
     this.deepSeekService.resetTokenUsage();
     try {
-      return await this.runPipeline(options);
+      const meta = await this.runPipeline(options);
+      const usage = this.deepSeekService.consumeTokenUsage();
+      this.logTokenUsageSummary(usage);
+      return usage ? { ...meta, tokenUsage: usage } : meta;
     } finally {
-      this.logTokenUsageSummary();
+      this.deepSeekService.resetTokenUsage();
     }
   }
 
   /** 打印本次流程的 AI token 用量汇总 */
-  private logTokenUsageSummary(): void {
-    const usage = this.deepSeekService.consumeTokenUsage();
+  private logTokenUsageSummary(usage: TokenUsageSummary | null): void {
     if (!usage) {
       this.logger.log('本次流程未使用 AI 接口，无 token 消耗');
       return;
@@ -71,11 +75,16 @@ export class VideoPipelineService {
       'flash';
     this.scriptService.modelType = modelType;
     this.audioService.modelType = modelType;
+    const thinking = options.thinking ?? false;
+    this.scriptService.thinking = thinking;
+    this.audioService.thinking = thinking;
 
     const startedAt = Date.now();
     const stages = ['取数', '剧本改写', '配音', '画面截图', '封面', '合成质检'];
     this.logger.log(
-      `开始生成视频：${date}，共 ${stages.length} 个阶段，LLM 模型 ${modelType}，工作目录 ${workdir}`,
+      `开始生成视频：${date}，共 ${stages.length} 个阶段，LLM 模型 ${modelType}（thinking ${
+        thinking ? '开启' : '关闭'
+      }），工作目录 ${workdir}`,
     );
 
     let stageIndex = 0;
@@ -96,7 +105,7 @@ export class VideoPipelineService {
       'utf-8',
     );
     this.logger.log(
-      `[阶段 ${stageIndex}/${stages.length}] 取数完成：${source.total} 条新闻，${source.byCategory.length} 个分类`,
+      `[阶段 ${stageIndex}/${stages.length}] 取数完成：${source.total} 条新闻`,
     );
 
     const script = await this.withRetry(nextStage(), () =>
@@ -129,7 +138,7 @@ export class VideoPipelineService {
       sceneCount: script.scenes.length,
       sourceCount: source.total,
       voice:
-        this.configService.get<string>('video.voice') || 'zh-CN-YunxiNeural',
+        this.configService.get<string>('video.voice') || 'zh-CN-XiaohanNeural',
       elapsedMs: Date.now() - startedAt,
     };
 

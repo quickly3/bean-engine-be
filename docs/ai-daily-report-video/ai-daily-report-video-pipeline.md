@@ -1,0 +1,280 @@
+# AI 日报视频生成 · 需求文档（`video:daily`）
+
+> 本文档是 `videoStageService.runAll` 日报视频生成流程的**唯一权威需求文档**，描述当前代码的实际行为与硬性要求。
+> 入口命令：`yarn cli video:daily`（全流程）或 `yarn cli video:daily -c <子命令>`（分步调试）。
+
+## 0. 文档维护规则（必须遵守）
+
+1. **任何对本流程需求的修改（提示词规则、阶段行为、产物格式、校验阈值、配置项等），必须同步修改本文档，并反向核对代码实现是否与文档一致。**
+2. 修改代码（`src/service/video/*`、`src/commands/video.command.ts`、`src/prompts/video-*.ts`、`src/config/index.ts` 中 `video.*` 配置）时，如涉及需求语义变化，先改文档、再改代码，或同一提交内同时完成。
+3. 文档中标注的数值（字数上限、时长阈值、并发数等）均以代码常量为准，修改常量时必须更新文档对应行。
+
+核心代码索引：
+
+| 模块                             | 文件                                                                                |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| CLI 命令与子命令                 | `src/commands/video.command.ts`                                                   |
+| 分步调度 / 工作目录              | `src/service/video/videoStage.service.ts`                                         |
+| 全流程编排 / 重试 / token 汇总   | `src/service/video/videoPipeline.service.ts`                                      |
+| P1/P2 取数与剧本                 | `src/service/video/videoScript.service.ts`                                        |
+| P3 配音与字幕                    | `src/service/video/videoAudio.service.ts`                                         |
+| P4 画面与封面                    | `src/service/video/videoFrame.service.ts`                                         |
+| P5/P6 合成与质检                 | `src/service/video/videoCompose.service.ts`                                       |
+| 类型与停顿模型                   | `src/service/video/video.types.ts`                                                |
+| 提示词（剧本 / 选材 / 字幕切分） | `src/prompts/video-script.prompt.ts`、`src/prompts/video-news-filter.prompt.ts` |
+| 配置                             | `src/config/index.ts` 的 `video.*`                                              |
+
+---
+
+## 1. 目标
+
+把数据库中昨日已生成中文摘要（`summary_cn`）的 HackNews AI 应用类新闻，自动转成一条 1920×1080、中文配音 + 烧录字幕的讲解视频（目标时长 1.5~4 分钟），以"边听边读"为结构：深讲场景主内容写在画面要点里让观众自读，口播只讲大意与结论；快拍场景以听为主。
+
+设计原则：**以音频真实时长驱动画面时长**（画面 = 音频时长 + 停顿），从源头避免音画不同步。
+
+---
+
+## 2. CLI 入口与子命令
+
+命令：`yarn cli video:daily`（Windows：`npm run cli -- video:daily ...`）
+
+全局选项：
+
+| 选项              | 说明                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `-c, --command` | 子命令，不传时等价于 `all`                                                              |
+| `--date`        | 视频日期 `YYYY-MM-DD`，不传用当天                                                       |
+| `--thinking`    | 开启 LLM thinking 模式（全流程默认开启；分步子命令不受此选项控制，pipeline 直跑默认关闭） |
+| `-s, --scene`   | 仅处理指定场景 id（`segment`/`audio`/`frames` 可用），如 `s01`                    |
+
+子命令：
+
+| 子命令          | 阶段    | 行为                                                                             |
+| --------------- | ------- | -------------------------------------------------------------------------------- |
+| `all`（默认） | P1~P6   | 全流程，产出 mp4 + meta.json                                                     |
+| `fetchRaw`    | —      | 拉取昨日原始新闻行写入 `output/video-news.json`（调试用）                      |
+| `fetch`       | P1      | 取数并写 `raw.json`                                                            |
+| `script`      | P2      | 取数 + 生成剧本写 `script.json`                                                |
+| `segment`     | P3 调试 | 只跑 AI 字幕切分与校验，打印每个场景的 AI 切片 / 校验结论 / 最终切片，不合成音频 |
+| `audio`       | P3      | 配音 + 字幕（优先复用 `script.json`，缺失时自动取数生成）                      |
+| `frames`      | P4      | 场景截图（同上复用剧本）                                                         |
+| `cover`       | P4      | 渲染 `cover.png`                                                               |
+| `compose`     | P5/P6   | 复用已有截图、配音、字幕合成成片并质检；缺产物时报错并提示先执行对应子命令       |
+| `help`        | —      | 打印帮助                                                                         |
+
+---
+
+## 3. 全流程编排（`runAll` → `VideoPipelineService.run`）
+
+1. 重置并开启 LLM token 统计。
+2. 统一 LLM 设置：`modelType`（pipeline 调用参数 > 配置 `video.modelType` > 默认 `flash`）与 `thinking` 写入 script / audio 两个服务，其内部所有 LLM 调用统一使用。
+3. 依次执行 6 个阶段：**取数 → 剧本改写 → 配音 → 画面截图 → 封面 → 合成质检**。
+4. 每个阶段失败自动**重试 1 次**（`withRetry`），再失败则整个流程失败退出。
+5. 成功后写 `meta.json`（date、videoPath、duration、sceneCount、sourceCount、voice、elapsedMs、tokenUsage）。
+6. 打印 token 用量汇总（调用次数、输入/输出/总 tokens、逐调用明细）。
+
+工作目录：`output/videos/{date}/`，自动创建。
+
+---
+
+## 4. P1 取数（含 P1.5 AI 筛选）
+
+### 4.1 数据来源（`fetchSourceRaw`）
+
+- 表：`HackNews`；条件：`summary_cn` 非空、`category = AI_APPLICATION`、`createdAt` 在**昨日整天**（`moment().subtract(1, 'day')` 的 startOf~endOf day）。
+- 排序 `id desc`，**不限制条数**（取昨日全部命中记录）。
+
+### 4.2 结构化（`VideoSource`）
+
+- 映射为 `VideoSourceItem`（id、title、titleCn、summaryCn、url、domain、category、score）。
+- **少于 3 条直接抛错**，不使用旧数据凑数。
+- 按 score 倒序取前 3 为 `top`。
+- 产出写 `raw.json`（`{ date, total, items, top }`）。
+
+### 4.3 AI 筛选（P1.5，`filterNewsIds`）
+
+- 提示词 `VIDEO_NEWS_FILTER_PROMPT`：面向 18~35 岁开发者/AI 爱好者，只保留 7 分及以上的新闻，剔除讨论帖/论文/小版本迭代等，**最多保留 15 条**（代码 `MAX_SELECTED_NEWS = 15`）。
+- 返回 id 数组；代码过滤为合法 id 并截断到 15。
+- 失败兜底：LLM 调用失败 → 取前 15 条全量；筛选结果 < 3 条 → 回退全量。
+
+---
+
+## 5. P2 剧本改写（`buildScript`）
+
+### 5.1 输入预处理
+
+- 摘要截断：单条摘要超过 2400 字时，优先提取"## 内容概述"整节（无该标题时取第一段）；概述段 < 200 字时回退整体截断。
+- 按**码点**截断（`safeSlice`），避免切开 emoji 代理对产生非法 JSON。
+
+### 5.2 生成与校验闭环
+
+- 提示词 `VIDEO_SCRIPT_PROMPT`，要求输出 `{ title, scenes[] }` JSON（场景字段：id、type、heading、subheading?、narration、bullets）。
+- 最多 **4 次尝试**（`MAX_SCRIPT_ATTEMPTS = 4`）：每次解析后跑两类校验， violations 作为反馈拼进下一轮提示词；4 次后仍有违规则**采用最后一次结果**并告警。
+- 解析容错：剥 markdown 代码块、提取首尾大括号；JSON 损坏时自动修复（字符串内裸换行/制表符、尾逗号）后重试。
+- 场景数 < 3 直接抛错；未知 `type` 归为 `summary`；`narration` 为空的场景剔除；`id` 缺失时按序号补 `s01`；`sourceHash` = narration 的 sha1 前 8 位（由代码补齐，当前仅作场景标识，未启用配音缓存）。
+- 标题缺省 `Hacknews AI日报 · {date}`；`title` 场景固定为"Hacknews AI日报"。
+
+### 5.3 校验规则（代码硬校验）
+
+1. **指代规则**：`BANNED_REFERENCE_PATTERN` 扫描 narration 与 bullets，命中"它/它们/这家/这款/该产品/上述/上一条/前面提到/接下来我们看"等即违规。
+2. **结构规则**：
+   - 深讲场景（article/stat/quote/compare/timeline/steps）**≤ 3 个**；
+   - 趋势总结（summary）**≤ 2 个**；
+   - heading 去空白后不得重复（同一新闻全片只讲一次）；
+   - 深讲/快拍 `narration` 长度 > **70 字**违规（提示词要求 ≤ 60 字，代码容忍到 70）；
+   - `article` bullets 4~8 条且每条 ≤ 60 字；`timeline`/`steps` bullets 3~6 条且每条 ≤ 60 字。
+
+### 5.4 提示词核心需求（`VIDEO_SCRIPT_PROMPT`，验收口径）
+
+- **指代与命名（最高优先级）**：禁代词；首次提及必须写完整名称并交代归属（"OpenAI 的 Sora"）；每个场景独立成篇，禁回指前文，允许向前留扣子；bullets 必须是"谁 + 做了什么"的完整短句。
+- **数字与事实**：只依据 summary 转述，不臆造；英文数量缩写 B=十亿、M=百万、K=千，先换算数量级再逐位读出，拿不准就改用概数；信息不足直接舍弃该条新闻。
+- **口语化**：短句（一句尽量 ≤ 20 字）、双音词、主动语态、口语引导词每场景 ≤ 1 处；禁书面连接词；不念 URL/emoji/markdown。
+- **结构**：片头 1（title）→ 头条深讲 2~3（article/stat/quote/compare/timeline/steps）→ 其余新闻快拍 1 条 1 场（flash/stat/quote）→ 趋势总结 1~2（summary）→ 片尾 1（outro）；禁止多条新闻合并罗列的场景。
+- **版式选择**：按摘要特征选型（突出数字→stat；金句/观点→quote；对比→compare；时间线→timeline；步骤/流程→steps；叙述→article/flash）；compare/timeline/steps 只用于深讲；bullets 字段约定（stat 恰 2 条"数字|含义"，quote 恰 2 条"引言|说话人，身份"，compare 每条"标题|说明"，timeline 每条"时间|事件"，steps 每条动词开头 ≤ 40 字）。
+- **片头**：第一句固定"今天是{X年X月X日}，欢迎收看Hacknews AI日报"；随后按四模板之一抛钩子（数据冲击/反常识/悬念提问/趋势悬念），除这句外禁止寒暄。
+- **承接**：深讲之间留半句扣子，最后一条深讲不留；快拍之间不留。
+- **趋势总结**：必须提炼规律或给出新判断，不得复述新闻。
+- **片尾**：一句明日预告/悬念 + 一句观众引导，禁收尾套话。
+- narration 总字数目标 600~900 字。
+
+产出写 `script.json`。
+
+---
+
+## 6. P3 配音与字幕（`synthesize`）
+
+### 6.1 配音（edge-tts）
+
+- 通过 Python 子进程调用 `edge_tts`（内嵌脚本），`boundary="WordBoundary"` 同步采集**词级时间戳**（存 `audio/{id}.mp3.words.json`）。
+- 配置：音色 `video.voice`（默认 `zh-CN-XiaohanNeural`）、备选音色 `video.fallbackVoice`（默认 `zh-CN-XiaoyiNeural`）、语速 `video.rate`（默认 `+8%`）、并发 `video.concurrency`（默认 4）。
+- 重试：单音色最多 3 次（退避 2s×次数，单次超时 120s）；主音色 3 次全败 → 切备选音色再来 3 次；仍失败则该阶段失败。
+- 各场景 mp3 写入 `audio/{id}.mp3`，narration 文本副本 `{id}.mp3.txt`。
+
+### 6.2 AI 字幕切分与校验
+
+- 所有场景 narration 一次性交给 LLM（`VIDEO_SUBTITLE_SEGMENT_PROMPT`，参考 Netflix 中文规范），与配音**并发**执行；返回 `{ segments: { 场景id: [字幕...] } }`。
+- 校验（不通过回退规则切分）：
+  1. 标点清理：仅保留 `？！…` 且必须句末，句号/逗号/冒号等不上屏；任何一条不得以标点开头；
+  2. 单条 > **16 字**（`MAX_CUE_CHARS`）按语义边界拆分修复；修复后仍超长 → 整场回退；
+  3. 合并 1~2 字碎片；英文/数字相邻拼接补空格；英文名被拆到两条时重新归并（`rebalanceLatinRuns`）；
+  4. 去标点后必须与原文**逐字一致**（防 LLM 改写/漏字），不一致 → 整场回退。
+- 规则兜底切分（`splitNarration`）：句末标点断句 → 超长句用 `Intl.Segmenter` 词边界 + 断点质量分级（句末/中英边界 > 空格/连词前 > 词边界；禁则：拆英文单词、拆中文数字与单位、标点行首、开引号后断行）递归二分。
+
+### 6.3 时间轴对齐
+
+- 优先**词级对齐**：WordBoundary 词序列去标点后与 narration 一致才可用，否则回退**比例分配**（字数加权 + 英文半权重 + 句末加成 2；最短展示 1s 向相邻借时，末条对齐音频结尾）。
+- 句间停顿：旧字幕额外停留 `video.subtitleTailMs`（默认 150ms）后切换；句内延到下一条开始保持连续。
+- 超过 **11 字/秒**（`MAX_CPS`）的字幕打告警日志。
+- 边界吸附：切分边界落在词中间时整词归并到前一条，保证字幕永不拆词。
+
+### 6.4 停顿模型（与 P5 合成必须一致）
+
+- 场景间固定呼吸停顿 `SCENE_PADDING_SECONDS = 0.3s`。
+
+### 6.5 字幕产物
+
+- 逐场景：`audio/{id}.srt`（时间轴相对场景起点，烧录用）。
+- 全局：`subtitles.srt`（全片时间轴）+ `subtitles.txt`（同源纯文本，一行一条带时间，便于比对）。
+
+---
+
+## 7. P4 画面与封面（`renderScenes` / `renderCover`）
+
+- Playwright Chromium 截图，**1920×1080**、`deviceScaleFactor: 1`；截图前等待 `document.fonts.ready` 并执行 `__fitStage()` 自适应缩放。
+- 每个场景一张：`frames/{id}.png`；封面：`cover.png`（标题 + 日期 + 场景数）。
+- 并发模式（`video.concurrency` > 1）：多 Page 同时渲染；并发 = 1 时逐张渲染且每张间隔 `video.sceneDelayMs`（默认 800ms，便于观察）。
+- 浏览器可执行文件选择顺序：`video.chromiumExecutable` 显式配置 > 有头模式用本机 ms-playwright 完整版 Chromium（headless shell 不支持有头）> 无头模式用项目 `.browsers` 下的 headless shell。
+- `video.headless` 控制是否有头（默认 true）。
+- 场景版式由 `scene.template.ts` 按 `scene.type` 渲染（title/bullets/list/article/summary/outro/flash/stat/quote/compare/timeline/steps）。
+
+---
+
+## 8. P5/P6 合成与质检（`compose`）
+
+### 8.1 逐场景片段合成
+
+```text
+静态图 -loop 1 @30fps + 场景 mp3
+  -vf scale=1920:1080,format=yuv420p,subtitles=audio/{id}.srt:force_style=...
+  -af apad  -t 音频时长+0.3s
+  -c:v libx264 -preset veryfast -crf 20
+  -c:a aac -b:a 192k -ar 48000 -ac 2
+  → segs/{id}.mp4
+```
+
+- **字幕按场景本地时间轴逐片段烧录**，杜绝全局时间轴累积漂移。
+- 字幕样式（ASS）：`Microsoft YaHei`、`FontSize=18`（ASS 384×288 坐标系按 3.75 倍缩放后约 67px）、深色字 `#141414`、无描边无阴影、底部居中 `MarginV=16`、`WrapStyle=2` 禁自动换行（配合单条 16 字上限保证永远单行）。
+- `apad` 把音频补齐到片段时长，保证音视频流等长。
+
+### 8.2 拼接与响度
+
+- `concat.txt` → ffmpeg concat（`-c copy`）→ `merged.mp4`。
+- 统一响度：`loudnorm=I=-16:TP=-1.5:LRA=11`，视频流 copy，`+faststart`。
+- 成品：`daily-report-{date}.mp4`。
+
+### 8.3 质检（不合格直接失败）
+
+- 成品文件存在；
+- 必须含音频流；
+- 时长 ≥ **30s**，否则抛错；
+- 时长不在 **90~240s**（1.5~4 分钟）区间时告警（不失败）。
+
+---
+
+## 9. 产物目录
+
+```text
+output/videos/{date}/
+├─ raw.json                  # P1 输入快照
+├─ script.json               # P2 播讲稿 + 分镜
+├─ audio/
+│  ├─ {id}.mp3               # 逐场景配音
+│  ├─ {id}.mp3.txt           # narration 文本副本
+│  ├─ {id}.mp3.words.json    # edge-tts 词级时间戳
+│  └─ {id}.srt               # 逐场景字幕（本地时间轴，烧录用）
+├─ frames/{id}.png           # 逐场景画面
+├─ cover.png                 # 封面
+├─ segs/{id}.mp4             # 逐场景片段（含烧录字幕）
+├─ concat.txt                # 拼接清单
+├─ merged.mp4                # 拼接中间产物
+├─ subtitles.srt             # 全局字幕
+├─ subtitles.txt             # 全局字幕纯文本副本
+├─ daily-report-{date}.mp4   # 成品
+└─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/voice/elapsedMs/tokenUsage
+```
+
+---
+
+## 10. 配置项（`src/config/index.ts` → `video.*`）
+
+| 配置键                       | 环境变量                      | 默认值                     | 说明                                 |
+| ---------------------------- | ----------------------------- | -------------------------- | ------------------------------------ |
+| `video.python`             | `VIDEO_PYTHON`              | `python`                 | edge-tts 的 Python 解释器            |
+| `video.voice`              | `VIDEO_VOICE`               | `zh-CN-XiaohanNeural`    | 主音色                               |
+| `video.fallbackVoice`      | `VIDEO_FALLBACK_VOICE`      | `zh-CN-XiaoyiNeural`     | 备选音色                             |
+| `video.rate`               | `VIDEO_TTS_RATE`            | `+8%`                    | 语速                                 |
+| `video.chromiumExecutable` | `VIDEO_CHROMIUM_EXECUTABLE` | —                         | Chromium 路径显式指定                |
+| `video.headless`           | `VIDEO_HEADLESS`            | `true`（`false` 除外） | 是否无头                             |
+| `video.sceneDelayMs`       | `VIDEO_SCENE_DELAY_MS`      | `800`                    | 逐张渲染模式间隔                     |
+| `video.concurrency`        | `VIDEO_CONCURRENCY`         | `4`                      | 配音/截图并发数                      |
+| `video.subtitleTailMs`     | `VIDEO_SUBTITLE_TAIL_MS`    | `150`                    | 句间停顿旧字幕额外停留               |
+| `video.modelType`          | `VIDEO_MODEL_TYPE`          | `flash`                  | 全流程 LLM 模型（`flash`/`pro`） |
+
+---
+
+## 11. 失败处理与降级策略汇总
+
+| 环节                        | 失败处理                                                               |
+| --------------------------- | ---------------------------------------------------------------------- |
+| 阶段级（P1~P6）             | 重试 1 次，再失败整体退出                                              |
+| P1 取数 < 3 条              | 直接抛错                                                               |
+| P1.5 AI 筛选失败            | 取前 15 条全量；筛选后 < 3 条回退全量                                  |
+| P2 剧本                     | 最多 4 次，带违规反馈重试；仍违规采用最后一次并告警；JSON 损坏自动修复 |
+| P2 摘要超长                 | 概述段提取 → 码点安全截断                                             |
+| P3 TTS                      | 3 次退避重试 → 备选音色再 3 次                                        |
+| P3 AI 字幕切分失败/校验不过 | 回退规则切分（`segment` 子命令可单独调试定位）                       |
+| P3 词级时间戳缺失/校验不过  | 回退比例分配                                                           |
+| P4 字体未加载               | 截图前等待 `document.fonts.ready`                                    |
+| P5 缺产物                   | `compose` 报错并提示先执行 `-c frames` / `-c audio`              |
+| P6 时长 < 30s / 缺音频流    | 抛错，不产出成品                                                       |
+| P6 时长出 1.5~4 分钟区间    | 告警不失败                                                             |

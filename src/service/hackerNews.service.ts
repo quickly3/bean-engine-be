@@ -380,17 +380,14 @@ export class HackerNewsService {
   }
 
   private async callDeepSeek(prompt: string): Promise<string> {
-    // const model = new ChatDeepSeek({
-    //   apiKey: this.configService.get('deepseek.DS_KEY'),
-    //   model: 'deepseek-v4-flash',
-    // });
-    // const resp = await model.invoke([new SystemMessage(prompt)]);
-
-    const resp = await this.deepSeekService.chatWithSystem({
+    const params: any = {
       system: '',
       message: prompt,
       type: 'flash',
-    });
+      // 默认关闭思考，降低耗时与 token 消耗
+      thinking: { type: 'disabled' },
+    };
+    const resp = await this.deepSeekService.chatWithSystem(params);
 
     if (typeof resp === 'string') {
       return resp;

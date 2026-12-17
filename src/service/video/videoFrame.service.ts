@@ -43,6 +43,7 @@ export class VideoFrameService {
             page,
             scene,
             script.date,
+            script.scenes,
             framesDir,
             frames,
             index + 1,
@@ -80,6 +81,7 @@ export class VideoFrameService {
                 page,
                 scene,
                 script.date,
+                script.scenes,
                 framesDir,
                 frames,
                 index + 1,
@@ -116,12 +118,13 @@ export class VideoFrameService {
     page: Page,
     scene: VideoScene,
     date: string,
+    scenes: VideoScene[],
     framesDir: string,
     frames: SceneFrame[],
     sceneIndex?: number,
     sceneTotal?: number,
   ): Promise<void> {
-    const html = renderSceneHtml(scene, date, sceneIndex, sceneTotal);
+    const html = renderSceneHtml(scene, date, sceneIndex, sceneTotal, scenes);
     await page.setContent(html, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
     await page.evaluate(() =>

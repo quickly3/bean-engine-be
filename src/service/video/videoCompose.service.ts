@@ -177,9 +177,10 @@ export class VideoComposeService {
       throw new Error(`成片过短: ${duration.toFixed(1)}s`);
     }
 
-    if (duration < 210 || duration > 360) {
+    // 边听边读结构：深讲要点观众自读，口播更短，目标区间相应下调
+    if (duration < 90 || duration > 240) {
       this.logger.warn(
-        `成片时长 ${duration.toFixed(1)}s 不在 3.5~6 分钟目标区间内`,
+        `成片时长 ${duration.toFixed(1)}s 不在 1.5~4 分钟目标区间内`,
       );
     }
 

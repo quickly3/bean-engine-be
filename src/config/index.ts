@@ -64,14 +64,15 @@ export default () => {
     },
     video: {
       python: process.env.VIDEO_PYTHON || 'python',
-      voice: process.env.VIDEO_VOICE || 'zh-CN-YunxiNeural',
-      fallbackVoice: process.env.VIDEO_FALLBACK_VOICE || 'zh-CN-XiaoxiaoNeural',
+      voice: process.env.VIDEO_VOICE || 'zh-CN-XiaohanNeural',
+      fallbackVoice: process.env.VIDEO_FALLBACK_VOICE || 'zh-CN-XiaoyiNeural',
       rate: process.env.VIDEO_TTS_RATE || '+8%',
       chromiumExecutable: process.env.VIDEO_CHROMIUM_EXECUTABLE,
       headless: process.env.VIDEO_HEADLESS !== 'false',
       sceneDelayMs: parseInt(process.env.VIDEO_SCENE_DELAY_MS, 10) || 800,
       concurrency: parseInt(process.env.VIDEO_CONCURRENCY, 10) || 4,
       subtitleTailMs: parseInt(process.env.VIDEO_SUBTITLE_TAIL_MS, 10) || 150,
+      modelType: process.env.VIDEO_MODEL_TYPE || 'flash',
     },
     HTTPS_PROXY: process.env.HTTPS_PROXY,
   };

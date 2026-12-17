@@ -159,6 +159,9 @@ export class VideoAudioService {
   /** 本服务所有 LLM 调用使用的模型，由 pipeline 在流程开始时设置 */
   modelType: 'flash' | 'pro' = 'flash';
 
+  /** 是否开启 LLM thinking 模式，由 pipeline 在流程开始时设置，默认关闭 */
+  thinking = false;
+
   constructor(
     private readonly configService: ConfigService,
     private readonly deepSeekService: DeepSeekService,
@@ -177,10 +180,10 @@ export class VideoAudioService {
 
     const python = this.configService.get<string>('video.python') || 'python';
     const voice =
-      this.configService.get<string>('video.voice') || 'zh-CN-YunxiNeural';
+      this.configService.get<string>('video.voice') || 'zh-CN-XiaohanNeural';
     const fallbackVoice =
       this.configService.get<string>('video.fallbackVoice') ||
-      'zh-CN-XiaoxiaoNeural';
+      'zh-CN-XiaoyiNeural';
     const rate = this.configService.get<string>('video.rate') || '+8%';
     const concurrency =
       this.configService.get<number>('video.concurrency') || 4;
@@ -713,6 +716,7 @@ export class VideoAudioService {
       system: '你是严谨的中文视频字幕编辑，只输出合法 JSON。',
       message: `${VIDEO_SUBTITLE_SEGMENT_PROMPT}${JSON.stringify(payload)}`,
       type: this.modelType,
+      thinking: this.thinking ? { type: 'enabled' } : undefined,
       label: 'AI 字幕切分',
     });
 

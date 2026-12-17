@@ -70,12 +70,8 @@ export class ArkAiService {
       messages,
       model,
       stream: false,
-      thinking: { type: 'disabled' },
+      thinking: thinking || { type: 'disabled' },
     };
-
-    if (thinking) {
-      delete _options.thinking;
-    }
 
     const resp = await this.openai.chat.completions.create(_options);
 
