@@ -55,6 +55,10 @@ export class VideoDailyCommand extends CommandRunner {
             options?.scene,
           );
           break;
+        // yarn cli video:daily -c art [--date 2026-12-01]
+        case 'art':
+          await this.videoStageService.generateSceneHtml(options?.date);
+          break;
         // yarn cli video:daily -c frames [--date 2026-12-01] [--scene s01]
         case 'frames':
           await this.videoStageService.renderFrames(
@@ -94,7 +98,8 @@ export class VideoDailyCommand extends CommandRunner {
 
   @Option({
     flags: '--date [date]',
-    description: '视频日期，格式 YYYY-MM-DD，不传则使用当天日期',
+    description:
+      '视频日期，格式 YYYY-MM-DD，不传则使用昨天日期（日报讲前一天的新闻）',
   })
   getDate(val: string): string {
     return val;
@@ -184,6 +189,11 @@ export class VideoDailyCommand extends CommandRunner {
         name: 'audio',
         description:
           'P3 配音与字幕：生成 audio/*.mp3 与逐场景 audio/*.srt，可通过 --scene 只处理指定场景',
+      },
+      {
+        name: 'art',
+        description:
+          'P4 页面画面：AI 依据每条新闻摘要生成各场景页面 HTML（frames 渲染时自动复用）',
       },
       {
         name: 'frames',

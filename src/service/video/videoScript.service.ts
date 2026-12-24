@@ -522,6 +522,7 @@ export class VideoScriptService {
         const bullets = Array.isArray(item.bullets)
           ? item.bullets.map((bullet) => this.asText(bullet)).filter(Boolean)
           : [];
+        const sourceId = Number(item.sourceId);
 
         return {
           id: this.asText(item.id) || `s${String(index + 1).padStart(2, '0')}`,
@@ -530,6 +531,8 @@ export class VideoScriptService {
           subheading: this.asText(item.subheading) || undefined,
           narration,
           bullets,
+          sourceId:
+            Number.isInteger(sourceId) && sourceId > 0 ? sourceId : undefined,
           sourceHash: this.hashText(narration),
         };
       })

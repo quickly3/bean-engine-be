@@ -6,6 +6,7 @@ import moment from 'moment';
 import { VideoScriptService } from './videoScript.service';
 import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
+import { VideoSceneHtmlService } from './videoSceneHtml.service';
 import { VideoComposeService } from './videoCompose.service';
 import { VideoMeta, TokenUsageSummary } from './video.types';
 import { DeepSeekService } from 'src/service/ai/deepseek.service';
@@ -27,6 +28,7 @@ export class VideoPipelineService {
     private readonly scriptService: VideoScriptService,
     private readonly audioService: VideoAudioService,
     private readonly frameService: VideoFrameService,
+    private readonly sceneHtmlService: VideoSceneHtmlService,
     private readonly composeService: VideoComposeService,
     private readonly deepSeekService: DeepSeekService,
   ) {}
@@ -75,12 +77,22 @@ export class VideoPipelineService {
       'flash';
     this.scriptService.modelType = modelType;
     this.audioService.modelType = modelType;
+    this.sceneHtmlService.modelType = modelType;
     const thinking = options.thinking ?? false;
     this.scriptService.thinking = thinking;
     this.audioService.thinking = thinking;
+    this.sceneHtmlService.thinking = thinking;
 
     const startedAt = Date.now();
-    const stages = ['取数', '剧本改写', '配音', '画面截图', '封面', '合成质检'];
+    const stages = [
+      '取数',
+      '剧本改写',
+      '页面画面',
+      '配音',
+      '画面截图',
+      '封面',
+      '合成质检',
+    ];
     this.logger.log(
       `开始生成视频：${date}，共 ${stages.length} 个阶段，LLM 模型 ${modelType}（thinking ${
         thinking ? '开启' : '关闭'
@@ -113,6 +125,10 @@ export class VideoPipelineService {
     );
     this.logger.log(
       `[阶段 ${stageIndex}/${stages.length}] 剧本完成：${script.scenes.length} 个场景`,
+    );
+
+    await this.withRetry(nextStage(), () =>
+      this.sceneHtmlService.generateSceneBodies(script, source, workdir),
     );
 
     const audios = await this.withRetry(nextStage(), () =>

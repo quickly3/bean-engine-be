@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { chromium, Page } from 'playwright';
 import { renderCoverHtml, renderSceneHtml } from './templates/scene.template';
+import { resolveTheme } from './styles/loadTheme';
 import { SceneFrame, VideoScene, VideoScript } from './video.types';
 
 @Injectable()
@@ -44,6 +45,7 @@ export class VideoFrameService {
             scene,
             script.date,
             script.scenes,
+            workdir,
             framesDir,
             frames,
             index + 1,
@@ -82,6 +84,7 @@ export class VideoFrameService {
                 scene,
                 script.date,
                 script.scenes,
+                workdir,
                 framesDir,
                 frames,
                 index + 1,
@@ -119,12 +122,20 @@ export class VideoFrameService {
     scene: VideoScene,
     date: string,
     scenes: VideoScene[],
+    workdir: string,
     framesDir: string,
     frames: SceneFrame[],
     sceneIndex?: number,
     sceneTotal?: number,
   ): Promise<void> {
-    const html = renderSceneHtml(scene, date, sceneIndex, sceneTotal, scenes);
+    const customBody = this.loadCustomBody(workdir, scene);
+    const html = renderSceneHtml(scene, date, {
+      sceneIndex,
+      sceneTotal,
+      scenes,
+      customBody,
+      themeCss: this.theme().css,
+    });
     await page.setContent(html, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
     await page.evaluate(() =>
@@ -134,6 +145,27 @@ export class VideoFrameService {
     const framePath = path.join(framesDir, `${scene.id}.png`);
     await page.screenshot({ path: framePath });
     frames.push({ sceneId: scene.id, framePath });
+  }
+
+  /**
+   * 读取 AI 生成的场景页面 HTML（scene-html/{id}-{hash}.html）。
+   * 缺失或读取失败时返回 undefined，回退 scene.template 固定模板。
+   */
+  private loadCustomBody(
+    workdir: string,
+    scene: VideoScene,
+  ): string | undefined {
+    const bodyPath = path.join(
+      workdir,
+      'scene-html',
+      `${scene.id}-${scene.sourceHash}.html`,
+    );
+    try {
+      const body = fs.readFileSync(bodyPath, 'utf-8');
+      return body.trim() || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** 打印形如 [截图 4/12] s04（已耗时 32s） 的进度日志 */
@@ -158,6 +190,7 @@ export class VideoFrameService {
         script.title,
         script.date,
         script.scenes.length,
+        this.theme().css,
       );
       await page.setContent(html, { waitUntil: 'load' });
       await page.evaluate(() => document.fonts.ready);
@@ -170,6 +203,11 @@ export class VideoFrameService {
     }
 
     return coverPath;
+  }
+
+  /** 当前配置的视频页面主题包（video.frameTheme，默认 hn-newsprint） */
+  private theme() {
+    return resolveTheme(this.configService.get<string>('video.frameTheme'));
   }
 
   private async launchBrowser() {

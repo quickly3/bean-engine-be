@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 日报 · Google Patents 零认证检索（视频单页 16:9）</title>
+<style>
+  :root{
+    --bg:#0b0e13;
+    --bg2:#11161e;
+    --ink:#f5f7fa;
+    --muted:#93a0b0;
+    --accent:#2dd4bf;
+    --accent-dim:#0f3d3a;
+    --line:rgba(255,255,255,.10);
+    --card:rgba(255,255,255,.045);
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;}
+  body{
+    background:#05070a;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    color:var(--ink);
+    overflow:hidden;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  /* 1920x1080 fixed canvas, scaled to fit viewport */
+  .stage{
+    position:relative;
+    width:1920px;
+    height:1080px;
+    flex:none;
+    background:
+      radial-gradient(1200px 700px at 85% -10%, rgba(45,212,191,.16), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgba(56,102,255,.13), transparent 60%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg2) 100%);
+    overflow:hidden;
+    transform-origin:top left;
+    padding:88px 104px 72px;
+    display:flex;
+    flex-direction:column;
+  }
+  /* subtle grid texture */
+  .stage::before{
+    content:"";
+    position:absolute;
+    inset:0;
+    background-image:
+      linear-gradient(rgba(255,255,255,.028) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.028) 1px, transparent 1px);
+    background-size:80px 80px;
+    mask-image:radial-gradient(ellipse at 50% 40%, #000 30%, transparent 78%);
+    pointer-events:none;
+  }
+  /* big watermark year */
+  .watermark{
+    position:absolute;
+    right:56px;
+    bottom:26px;
+    font-size:280px;
+    font-weight:800;
+    line-height:1;
+    letter-spacing:-.04em;
+    color:rgba(255,255,255,.022);
+    pointer-events:none;
+    user-select:none;
+  }
+  .topbar{
+    position:relative;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    z-index:2;
+    padding-bottom:26px;
+    border-bottom:1px solid var(--line);
+  }
+  .brand{
+    display:flex;
+    align-items:center;
+    gap:16px;
+    font-size:26px;
+    letter-spacing:.16em;
+    font-weight:600;
+    color:var(--accent);
+    text-transform:uppercase;
+  }
+  .brand::before{
+    content:"";
+    width:46px;
+    height:4px;
+    border-radius:4px;
+    background:var(--accent);
+  }
+  .source{
+    font-size:24px;
+    color:var(--muted);
+    letter-spacing:.02em;
+  }
+  .title-wrap{
+    position:relative;
+    z-index:2;
+    padding:52px 0 44px;
+  }
+  h1{
+    font-size:104px;
+    line-height:1.14;
+    font-weight:800;
+    letter-spacing:-.02em;
+    color:#fff;
+  }
+  h1 em{
+    font-style:normal;
+    color:var(--accent);
+  }
+  .subtitle{
+    margin-top:24px;
+    font-size:42px;
+    line-height:1.45;
+    color:#b9c4d1;
+    font-weight:400;
+    letter-spacing:.01em;
+  }
+  .subtitle b{color:#fff;font-weight:600;}
+  /* stats */
+  .stats{
+    position:relative;
+    z-index:2;
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:28px;
+    margin-bottom:30px;
+  }
+  .stat{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:22px;
+    padding:30px 34px 28px;
+    position:relative;
+    overflow:hidden;
+  }
+  .stat::after{
+    content:"";
+    position:absolute;
+    left:0;top:0;bottom:0;
+    width:4px;
+    background:var(--accent);
+    opacity:.85;
+  }
+  .stat .big{
+    font-size:86px;
+    font-weight:800;
+    line-height:1.05;
+    letter-spacing:-.02em;
+    color:#fff;
+    font-variant-numeric:tabular-nums;
+  }
+  .stat .big .unit{
+    font-size:38px;
+    font-weight:600;
+    color:var(--accent);
+    margin-left:10px;
+    letter-spacing:0;
+  }
+  .stat .label{
+    margin-top:10px;
+    font-size:27px;
+    color:var(--muted);
+    line-height:1.4;
+  }
+  /* bullets */
+  .points{
+    position:relative;
+    z-index:2;
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:28px;
+    flex:1;
+    align-content:start;
+  }
+  .point{
+    background:rgba(255,255,255,.03);
+    border:1px solid var(--line);
+    border-radius:22px;
+    padding:28px 32px;
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+  }
+  .point .idx{
+    width:54px;
+    height:54px;
+    border-radius:50%;
+    background:var(--accent-dim);
+    border:1px solid rgba(45,212,191,.45);
+    color:var(--accent);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:28px;
+    font-weight:700;
+    font-variant-numeric:tabular-nums;
+  }
+  .point h3{
+    font-size:38px;
+    font-weight:700;
+    letter-spacing:-.01em;
+    color:#fff;
+  }
+  .point p{
+    font-size:29px;
+    line-height:1.45;
+    color:#aab6c4;
+  }
+  .point code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:26px;
+    color:var(--accent);
+    background:rgba(45,212,191,.10);
+    border-radius:8px;
+    padding:2px 9px;
+  }
+  .footer{
+    position:relative;
+    z-index:2;
+    margin-top:34px;
+    padding-top:24px;
+    border-top:1px solid var(--line);
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:30px;
+    font-size:24px;
+    color:var(--muted);
+  }
+  .footer .note{
+    display:flex;
+    align-items:center;
+    gap:12px;
+  }
+  .footer .note::before{
+    content:"";
+    width:10px;
+    height:10px;
+    border-radius:50%;
+    background:var(--accent);
+    box-shadow:0 0 0 6px rgba(45,212,191,.14);
+  }
+  .footer .warn{color:#d9b168;}
+  @media print{
+    body{overflow:visible;}
+    .stage{transform:none !important;}
+  }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="watermark">2026</div>
+
+  <div class="topbar">
+    <div class="brand">AI 日报 · 工具情报</div>
+    <div class="source">DataToll · Google Patents MCP</div>
+  </div>
+
+  <div class="title-wrap">
+    <h1>Google Patents <em>零认证</em>检索</h1>
+    <p class="subtitle">无需 API Key，一个 MCP 拉取 <b>US / EP / WO / CN</b> 专利数据与 CSV 导出</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="big">$0</div>
+      <div class="label">免费额度 · 每 IP 20 次 / 天</div>
+    </div>
+    <div class="stat">
+      <div class="big">20<span class="unit">件</span></div>
+      <div class="label">单次调用最多返回</div>
+    </div>
+    <div class="stat">
+      <div class="big">400<span class="unit">件</span></div>
+      <div class="label">单日免费上限（20 × 20）</div>
+    </div>
+  </div>
+
+  <div class="points">
+    <div class="point">
+      <div class="idx">01</div>
+      <h3>零认证接入</h3>
+      <p>MCP 与 REST 双入口，全程无需 API Key；一行 <code>npx</code> 即可用于 Claude、Cursor。</p>
+    </div>
+    <div class="point">
+      <div class="idx">02</div>
+      <h3>详情增强</h3>
+      <p><code>include_details</code> 补齐 CPC 分类、权利要求数、前向引用与 PDF 直链；必填字段漂移计费为 $0。</p>
+    </div>
+    <div class="point">
+      <div class="idx">03</div>
+      <h3>批量导出</h3>
+      <p>批量转 Apify：$0.80 / 1,000 件，支持 CSV / JSON / Excel 与定时监控。</p>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="note">Google Patents 无官方免费 REST API，此为第三方补充方案</div>
+    <div class="warn">关键决策请以 USPTO / EPO 官方数据核验</div>
+  </div>
+</div>
+
+<script>
+  // 保持 1920x1080 画布比例，按视口等比缩放，便于预览与录屏
+  (function(){
+    var stage = document.getElementById('stage');
+    function fit(){
+      var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+      stage.style.transform = 'scale(' + s + ')';
+      // 让缩放后的画布在窗口中居中
+      stage.style.position = 'absolute';
+      stage.style.left = '50%';
+      stage.style.top = '50%';
+      stage.style.marginLeft = (-1920 * s / 2) + 'px';
+      stage.style.marginTop  = (-1080 * s / 2) + 'px';
+      stage.style.transformOrigin = 'center center';
+    }
+    fit();
+    window.addEventListener('resize', fit);
+  })();
+</script>
+</body>
+</html>

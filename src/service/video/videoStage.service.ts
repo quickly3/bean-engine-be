@@ -6,6 +6,7 @@ import { VideoPipelineService } from './videoPipeline.service';
 import { VideoScriptService } from './videoScript.service';
 import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
+import { VideoSceneHtmlService } from './videoSceneHtml.service';
 import { VideoComposeService } from './videoCompose.service';
 import { probeDuration } from './utils/ffmpeg.util';
 import {
@@ -14,6 +15,7 @@ import {
   SUBTITLE_FILE_NAME,
   SUBTITLE_TEXT_FILE_NAME,
   VideoScript,
+  VideoSource,
 } from './video.types';
 
 /**
@@ -28,6 +30,7 @@ export class VideoStageService {
     private readonly scriptService: VideoScriptService,
     private readonly audioService: VideoAudioService,
     private readonly frameService: VideoFrameService,
+    private readonly sceneHtmlService: VideoSceneHtmlService,
     private readonly composeService: VideoComposeService,
   ) {}
 
@@ -143,6 +146,24 @@ export class VideoStageService {
     console.log(`文本副本: ${path.join(workdir, SUBTITLE_TEXT_FILE_NAME)}`);
   }
 
+  /** P4 页面画面：AI 依据每条新闻摘要生成各场景页面 HTML（frames 渲染时自动复用） */
+  async generateSceneHtml(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = await this.loadOrBuildScript(day, workdir);
+    const source = await this.loadSource(day, workdir);
+    const result = await this.sceneHtmlService.generateSceneBodies(
+      script,
+      source,
+      workdir,
+    );
+
+    console.log(`\n场景页面完成（${day}）`);
+    console.log(`  新生成: ${result.generated.join('、') || '无'}`);
+    console.log(`  缓存复用: ${result.reused.join('、') || '无'}`);
+    console.log(`  回退模板: ${result.fallback.join('、') || '无'}`);
+    console.log(`目录: ${path.join(workdir, 'scene-html')}`);
+  }
+
   /** P4 画面截图 */
   async renderFrames(date?: string, sceneId?: string): Promise<void> {
     const { day, workdir } = this.prepareWorkdir(date);
@@ -240,6 +261,22 @@ export class VideoStageService {
     }
     const source = await this.scriptService.fetchSource();
     return this.scriptService.buildScript(source, day, workdir);
+  }
+
+  /** 优先复用 raw.json（取数产物），缺失时重新取数 */
+  private async loadSource(day: string, workdir: string): Promise<VideoSource> {
+    const rawPath = path.join(workdir, 'raw.json');
+    if (fs.existsSync(rawPath)) {
+      const raw = JSON.parse(fs.readFileSync(rawPath, 'utf-8')) as VideoSource;
+      if (raw.items?.length) {
+        return {
+          total: raw.items.length,
+          items: raw.items,
+          top: raw.top || [],
+        };
+      }
+    }
+    return this.scriptService.fetchSource();
   }
 
   /** 调试单场景：仅保留指定场景，未指定时返回原剧本 */
