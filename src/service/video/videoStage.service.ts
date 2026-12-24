@@ -34,9 +34,9 @@ export class VideoStageService {
     private readonly composeService: VideoComposeService,
   ) {}
 
-  /** 全流程（默认开启 thinking 模式） */
-  async runAll(date?: string, thinking = true): Promise<void> {
-    const meta = await this.videoPipelineService.run({ date, thinking });
+  /** 全流程（默认开启 thinking 模式）；from 可指定从某个阶段开始 */
+  async runAll(date?: string, thinking = true, from?: string): Promise<void> {
+    const meta = await this.videoPipelineService.run({ date, thinking, from });
 
     console.log(`\n视频日期: ${meta.date}`);
     console.log(`新闻数量: ${meta.sourceCount}`);

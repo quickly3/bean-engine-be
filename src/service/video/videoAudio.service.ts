@@ -184,7 +184,7 @@ export class VideoAudioService {
     const fallbackVoice =
       this.configService.get<string>('video.fallbackVoice') ||
       'zh-CN-XiaoyiNeural';
-    const rate = this.configService.get<string>('video.rate') || '+8%';
+    const rate = this.configService.get<string>('video.rate') || '+0%';
     const concurrency =
       this.configService.get<number>('video.concurrency') || 4;
     // 尾停留时长（VIDEO_SUBTITLE_TAIL_MS，默认 150ms）：句间停顿时旧字幕额外停留的时长

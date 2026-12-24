@@ -29,11 +29,15 @@ const SCENE_TYPES: VideoSceneType[] = [
   'compare',
   'timeline',
   'steps',
+  'bento',
+  'metrics',
+  'factsheet',
+  'checklist',
 ];
 
 const SUMMARY_INPUT_MAX_LENGTH = 2400;
 
-/** 单期视频最多入选的新闻条数：深讲 2~3 + 快拍其余，场景总数可控 */
+/** 单期视频最多入选的新闻条数：每条新闻一个场景，场景总数可控 */
 const MAX_SELECTED_NEWS = 15;
 
 // 结构化摘要"内容概述"段的最短可用长度，低于此值回退为整体截断
@@ -396,42 +400,46 @@ export class VideoScriptService {
     return out;
   }
 
-  /** 深讲版式（需要完整讲解的场景类型） */
-  private static readonly DEEP_DIVE_TYPES: VideoSceneType[] = [
+  /** 新闻场景版式（每条新闻一个场景，按内容特征自由选型） */
+  private static readonly NEWS_SCENE_TYPES: VideoSceneType[] = [
     'article',
     'stat',
     'quote',
     'compare',
     'timeline',
     'steps',
+    'flash',
+    'bento',
+    'metrics',
+    'factsheet',
+    'checklist',
   ];
 
-  private static readonly DEEP_DIVE_MAX_NARRATION = 70;
-  private static readonly FLASH_MAX_NARRATION = 70;
-  private static readonly MAX_DEEP_DIVES = 3;
+  private static readonly NEWS_MAX_NARRATION = 70;
   private static readonly MAX_SUMMARIES = 2;
 
+  /** 结构化卡片版式的 bullets 条数与字段格式约定 */
+  private static readonly STRUCTURED_SCENE_RULES: Partial<
+    Record<
+      VideoSceneType,
+      { min: number; max: number; fields: number; format: string }
+    >
+  > = {
+    bento: { min: 4, max: 6, fields: 2, format: '标签|正文' },
+    metrics: { min: 3, max: 4, fields: 3, format: '数值|指标名|说明' },
+    factsheet: { min: 4, max: 8, fields: 2, format: '字段|内容' },
+    checklist: { min: 3, max: 5, fields: 2, format: '标题|说明' },
+  };
+
   /**
-   * 结构校验：深讲数量、各版式 narration 长度上限。
+   * 结构校验：趋势总结数量、各版式 narration 长度上限。
    * 长度是听感与总时长的硬约束，超限直接进反馈重试闭环。
    */
   private findStructureViolations(script: VideoScript): string[] {
     const out: string[] = [];
-    const deepTypes = VideoScriptService.DEEP_DIVE_TYPES;
-    const deepDives = script.scenes.filter((scene) =>
-      deepTypes.includes(scene.type),
-    );
+    const newsTypes = VideoScriptService.NEWS_SCENE_TYPES;
     const summaries = script.scenes.filter((scene) => scene.type === 'summary');
 
-    if (deepDives.length > VideoScriptService.MAX_DEEP_DIVES) {
-      out.push(
-        `头条深讲共 ${deepDives.length} 个场景（${deepDives
-          .map((scene) => scene.id)
-          .join(
-            '、',
-          )}），超过 3 个上限。深讲以外的新闻一律改为 flash 快拍场景（narration 60 字内），重新输出完整 JSON。`,
-      );
-    }
     if (summaries.length > VideoScriptService.MAX_SUMMARIES) {
       out.push(
         `趋势总结共 ${summaries.length} 个场景，超过 2 个上限，请合并后重新输出完整 JSON。`,
@@ -444,7 +452,7 @@ export class VideoScriptService {
       const key = scene.heading.replace(/\s+/g, '');
       if (key && seen.has(key)) {
         out.push(
-          `场景 ${scene.id}（${scene.type}）heading 与场景 ${seen.get(key)} 重复："${scene.heading}"。每条新闻全片只能出现一次，请把重复场景替换为尚未讲过的入选新闻的快拍，或直接删除该场景，重新输出完整 JSON。`,
+          `场景 ${scene.id}（${scene.type}）heading 与场景 ${seen.get(key)} 重复："${scene.heading}"。每条新闻全片只能出现一次，请把重复场景替换为尚未讲过的入选新闻，或直接删除该场景，重新输出完整 JSON。`,
         );
       } else if (key) {
         seen.set(key, scene.id);
@@ -453,46 +461,113 @@ export class VideoScriptService {
     for (const scene of script.scenes) {
       const length = [...scene.narration].length;
       if (
-        deepTypes.includes(scene.type) &&
-        length > VideoScriptService.DEEP_DIVE_MAX_NARRATION
+        newsTypes.includes(scene.type) &&
+        length > VideoScriptService.NEWS_MAX_NARRATION
       ) {
         out.push(
-          `深讲场景 ${scene.id}（${scene.type}）narration ${length} 字，超过 60 字上限，深讲主内容必须写在 bullets 里，narration 只讲大意和结论。`,
+          `新闻场景 ${scene.id}（${scene.type}）narration ${length} 字，超过 60 字上限，主内容必须写在 bullets 里，narration 只讲大意和结论（flash 为一句话事实加半句评价）。`,
         );
       }
       if (scene.type === 'article') {
         if (scene.bullets.length < 4 || scene.bullets.length > 8) {
           out.push(
-            `深讲场景 ${scene.id}（article）bullets 共 ${scene.bullets.length} 条，必须是 4~8 条（每条不超过 60 字，带完整主语），把摘要里的细节尽量都写进画面要点。`,
+            `新闻场景 ${scene.id}（article）bullets 共 ${scene.bullets.length} 条，必须是 4~8 条（每条不超过 60 字，带完整主语），把摘要里的细节尽量都写进画面要点。`,
           );
         }
       }
       if (scene.type === 'timeline' || scene.type === 'steps') {
         if (scene.bullets.length < 3 || scene.bullets.length > 6) {
           out.push(
-            `深讲场景 ${scene.id}（${scene.type}）bullets 共 ${scene.bullets.length} 条，必须是 3~6 条，内容写得更具体、写清谁做了什么。`,
+            `新闻场景 ${scene.id}（${scene.type}）bullets 共 ${scene.bullets.length} 条，必须是 3~6 条，内容写得更具体、写清谁做了什么。`,
+          );
+        }
+      }
+      if (scene.type === 'flash') {
+        if (scene.bullets.length < 2 || scene.bullets.length > 4) {
+          out.push(
+            `新闻场景 ${scene.id}（flash）bullets 共 ${scene.bullets.length} 条，必须是 2~4 条（每条不超过 60 字，带完整主语），把摘要里的关键细节写进画面要点。`,
+          );
+        }
+      }
+      if (scene.type === 'stat') {
+        if (scene.bullets.length < 3 || scene.bullets.length > 5) {
+          out.push(
+            `新闻场景 ${scene.id}（stat）bullets 共 ${scene.bullets.length} 条，必须是 3~5 条：第 1 条主数字、第 2 条主数字含义、第 3~5 条支撑要点（每条不超过 60 字）。`,
+          );
+        }
+        const longDetail = scene.bullets
+          .slice(2)
+          .find((bullet) => [...bullet].length > 60);
+        if (longDetail) {
+          out.push(
+            `新闻场景 ${scene.id}（stat）支撑要点超过 60 字："${longDetail.slice(0, 30)}…"，请压缩后重新输出完整 JSON。`,
+          );
+        }
+      }
+      if (scene.type === 'quote') {
+        if (scene.bullets.length < 3 || scene.bullets.length > 5) {
+          out.push(
+            `新闻场景 ${scene.id}（quote）bullets 共 ${scene.bullets.length} 条，必须是 3~5 条：第 1 条引言原句、第 2 条说话人身份、第 3~5 条背景或相关事实（每条不超过 60 字）。`,
+          );
+        }
+        const longDetail = scene.bullets
+          .slice(2)
+          .find((bullet) => [...bullet].length > 60);
+        if (longDetail) {
+          out.push(
+            `新闻场景 ${scene.id}（quote）背景要点超过 60 字："${longDetail.slice(0, 30)}…"，请压缩后重新输出完整 JSON。`,
+          );
+        }
+      }
+      if (scene.type === 'summary') {
+        if (scene.bullets.length < 4 || scene.bullets.length > 6) {
+          out.push(
+            `趋势总结场景 ${scene.id}（summary）bullets 共 ${scene.bullets.length} 条，必须是 4~6 条：第 1 条核心判断、第 2~6 条支撑信号或证据（每条不超过 60 字）。`,
+          );
+        }
+        const longPoint = scene.bullets.find(
+          (bullet) => [...bullet].length > 60,
+        );
+        if (longPoint) {
+          out.push(
+            `趋势总结场景 ${scene.id}（summary）有 bullets 超过 60 字："${longPoint.slice(0, 30)}…"，请压缩后重新输出完整 JSON。`,
+          );
+        }
+      }
+      const rule = VideoScriptService.STRUCTURED_SCENE_RULES[scene.type];
+      if (rule) {
+        if (
+          scene.bullets.length < rule.min ||
+          scene.bullets.length > rule.max
+        ) {
+          out.push(
+            `新闻场景 ${scene.id}（${scene.type}）bullets 共 ${scene.bullets.length} 条，必须是 ${rule.min}~${rule.max} 条，每条格式为"${rule.format}"，按第 18 条字段约定重新输出完整 JSON。`,
+          );
+        }
+        const badFormat = scene.bullets.find(
+          (bullet) =>
+            bullet.split('|').filter((part) => part.trim()).length <
+            rule.fields,
+        );
+        if (badFormat) {
+          out.push(
+            `新闻场景 ${scene.id}（${scene.type}）有 bullets 字段不足："${badFormat.slice(0, 30)}…"，每条必须按"${rule.format}"格式填写。`,
           );
         }
       }
       if (
         scene.type === 'article' ||
         scene.type === 'timeline' ||
-        scene.type === 'steps'
+        scene.type === 'steps' ||
+        scene.type === 'flash' ||
+        rule
       ) {
         const long = scene.bullets.find((bullet) => [...bullet].length > 60);
         if (long) {
           out.push(
-            `深讲场景 ${scene.id}（${scene.type}）有 bullets 超过 60 字："${long.slice(0, 30)}…"，请压缩后重新输出完整 JSON。`,
+            `新闻场景 ${scene.id}（${scene.type}）有 bullets 超过 60 字："${long.slice(0, 30)}…"，请压缩后重新输出完整 JSON。`,
           );
         }
-      }
-      if (
-        scene.type === 'flash' &&
-        length > VideoScriptService.FLASH_MAX_NARRATION
-      ) {
-        out.push(
-          `快拍场景 ${scene.id}（flash）narration ${length} 字，超过 60 字上限，请压缩为一句话事实加半句评价。`,
-        );
       }
     }
     return out;

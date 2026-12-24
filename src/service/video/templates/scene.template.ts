@@ -103,7 +103,6 @@ export function renderCoverHtml(
 
 function renderBody(scene: VideoScene, date: string): string {
   const heading = escapeHtml(scene.heading);
-  const narration = escapeHtml(scene.narration);
   const bullets = scene.bullets || [];
 
   switch (scene.type) {
@@ -112,8 +111,7 @@ function renderBody(scene: VideoScene, date: string): string {
     <div class="kicker">HACKNEWS AI DAILY</div>
     <h1>${heading}</h1>
     <div class="rule"></div>
-    <div class="sub">${escapeHtml(scene.subheading || date)}</div>
-    <div class="narration small clamp" style="margin-top:30px">${narration}</div>`;
+    <div class="sub">${escapeHtml(scene.subheading || date)}</div>`;
 
     case 'bullets': {
       const compact = bullets.length > 6 ? ' compact' : '';
@@ -142,46 +140,74 @@ function renderBody(scene: VideoScene, date: string): string {
                 `<li class="row"><span class="rownum">${String(index + 1).padStart(2, '0')}</span><span class="rowtext">${escapeHtml(bullet)}</span></li>`,
             )
             .join('')}</ul>`
-        : `<p class="narration clamp">${narration}</p>`
+        : ''
     }`;
 
     case 'article':
     case 'flash': {
-      // 边听边读：深讲场景主内容在 bullets（画面要点），narration 只是大意；
-      // 要点超过 5 条时用 compact 排版，配合 __fitStage 整体缩放保证不裁切
-      const compact = bullets.length > 5 ? ' compact' : '';
-      const rows = bullets.length
-        ? `<ul class="rows${compact}" style="list-style:none">${bullets
+      // 边听边读：新闻场景主内容在 bullets（画面要点），narration 仅以底部烧录字幕呈现；
+      // 双栏编号卡片排版，要点超过 6 条时收紧字号，配合 __fitStage 整体缩放保证不裁切
+      const dense = bullets.length > 6 ? ' dense' : '';
+      const cards = bullets.length
+        ? `<div class="briefgrid${dense}">${bullets
             .map(
               (bullet, index) =>
-                `<li class="row"><span class="rownum">${String(index + 1).padStart(2, '0')}</span><span class="rowtext">${escapeHtml(bullet)}</span></li>`,
+                `<div class="briefcard"><span class="briefnum">${String(index + 1).padStart(2, '0')}</span><span class="brieftext">${escapeHtml(bullet)}</span></div>`,
             )
-            .join('')}</ul>
-    <div class="narration small clamp" style="margin-top:32px">${narration}</div>`
-        : `<p class="narration clamp">${narration}</p>`;
+            .join('')}</div>`
+        : '';
       return `
     <h2>${heading}</h2>
     ${scene.subheading ? `<div class="sub">${escapeHtml(scene.subheading)}</div>` : ''}
     <div class="hairline"></div>
-    ${rows}`;
+    ${cards}`;
     }
 
     case 'stat': {
-      const [num, label] = scene.bullets;
+      const [num, label, ...details] = scene.bullets;
+      const numLength = [...(num || '')].length;
+      const numClass = numLength > 10 ? ' xlong' : numLength > 7 ? ' long' : '';
+      const detailsHtml = details.length
+        ? `<div class="statside">${details
+            .map(
+              (detail, index) =>
+                `<div class="statdetail"><span class="statidx">${String(index + 1).padStart(2, '0')}</span><span class="stattext">${escapeHtml(detail)}</span></div>`,
+            )
+            .join('')}</div>`
+        : '';
       return `
-    <div class="kicker">${heading}</div>
-    <div class="statnum">${escapeHtml(num || '')}</div>
-    <div class="rule"></div>
-    <div class="statlabel">${escapeHtml(label || narration)}</div>`;
+    <div class="statwrap${details.length ? '' : ' single'}">
+      <div class="statmain">
+        <div class="statkicker">${heading}</div>
+        ${scene.subheading ? `<div class="statsub">${escapeHtml(scene.subheading)}</div>` : ''}
+        <div class="statnum${numClass}">${escapeHtml(num || '')}</div>
+        <div class="rule"></div>
+        <div class="statlabel">${escapeHtml(label || '')}</div>
+      </div>
+      ${detailsHtml}
+    </div>`;
     }
 
     case 'quote': {
-      const [text, attr] = scene.bullets;
+      const [text, attr, ...details] = scene.bullets;
+      const detailsHtml = details.length
+        ? `<div class="quoteside"><div class="quotesidetitle">背景与要点</div>${details
+            .map(
+              (detail, index) =>
+                `<div class="quotedetail"><span class="statidx">${String(index + 1).padStart(2, '0')}</span><span class="stattext">${escapeHtml(detail)}</span></div>`,
+            )
+            .join('')}</div>`
+        : '';
       return `
-    <div class="kicker">${heading}</div>
-    <div class="quotetext">${escapeHtml(text || narration)}</div>
-    ${attr ? `<div class="quoteattr">—— ${escapeHtml(attr)}</div>` : ''}
-    <div class="narration small clamp" style="margin-top:36px">${narration}</div>`;
+    <div class="quotewrap${details.length ? '' : ' single'}">
+      <div class="quotemain">
+        <div class="kicker">${heading}</div>
+        ${scene.subheading ? `<div class="sub" style="margin-bottom:26px">${escapeHtml(scene.subheading)}</div>` : ''}
+        <div class="quotetext">${escapeHtml(text || '')}</div>
+        ${attr ? `<div class="quoteattr">—— ${escapeHtml(attr)}</div>` : ''}
+      </div>
+      ${detailsHtml}
+    </div>`;
     }
 
     case 'compare': {
@@ -193,12 +219,11 @@ function renderBody(scene: VideoScene, date: string): string {
       const middle =
         cols.length >= 2
           ? `${column(cols[0], 0)}<div class="vs">VS</div>${column(cols[1], 1)}`
-          : column(cols[0] || { title: heading, text: narration }, 0);
+          : column(cols[0] || { title: heading, text: '' }, 0);
       return `
     <h2>${heading}</h2>
     <div class="hairline"></div>
-    <div class="compare">${middle}</div>
-    <div class="narration small clamp" style="margin-top:40px">${narration}</div>`;
+    <div class="compare">${middle}</div>`;
     }
 
     case 'timeline': {
@@ -209,8 +234,7 @@ function renderBody(scene: VideoScene, date: string): string {
       return `
     <h2>${heading}</h2>
     <div class="hairline"></div>
-    <div class="timeline">${rows.join('')}</div>
-    <div class="narration small clamp" style="margin-top:36px">${narration}</div>`;
+    <div class="timeline">${rows.join('')}</div>`;
     }
 
     case 'steps': {
@@ -224,16 +248,92 @@ function renderBody(scene: VideoScene, date: string): string {
     <div class="kicker">步骤流程</div>
     <h2>${heading}</h2>
     <div class="hairline"></div>
-    <ul class="rows" style="list-style:none">${rows}</ul>
-    <div class="narration small clamp" style="margin-top:36px">${narration}</div>`;
+    <ul class="rows" style="list-style:none">${rows}</ul>`;
     }
 
-    case 'summary':
+    case 'bento': {
+      const featured = bullets.length === 5 ? ' featured' : '';
+      const dense = bullets.length > 5 ? ' dense' : '';
+      const cards = bullets
+        .map((bullet, index) => {
+          const { title: kicker, text } = splitBullet(bullet);
+          return `<div class="bentocard${index === 0 ? featured : ''}"><div class="bentokicker">${escapeHtml(kicker)}</div><div class="bentotext">${escapeHtml(text)}</div></div>`;
+        })
+        .join('');
       return `
-    <div class="kicker">趋势总结</div>
     <h2>${heading}</h2>
+    ${scene.subheading ? `<div class="sub">${escapeHtml(scene.subheading)}</div>` : ''}
     <div class="hairline"></div>
-    <p class="pull clamp">${narration}</p>`;
+    <div class="bentogrid${dense}">${cards}</div>`;
+    }
+
+    case 'metrics': {
+      const cols = bullets.length === 3 ? 'cols3' : 'cols4';
+      const cards = bullets
+        .map((bullet) => {
+          const [value, label, desc] = splitFields(bullet, 3);
+          return `<div class="metriccard"><div class="metricvalue">${escapeHtml(value)}</div><div class="metriclabel">${escapeHtml(label)}</div>${desc ? `<div class="metricdesc">${escapeHtml(desc)}</div>` : ''}</div>`;
+        })
+        .join('');
+      return `
+    <h2>${heading}</h2>
+    ${scene.subheading ? `<div class="sub">${escapeHtml(scene.subheading)}</div>` : ''}
+    <div class="hairline"></div>
+    <div class="metricgrid ${cols}">${cards}</div>`;
+    }
+
+    case 'factsheet': {
+      const dense = bullets.length > 6 ? ' dense' : '';
+      const rows = bullets
+        .map((bullet) => {
+          const { title: key, text } = splitBullet(bullet);
+          return `<div class="factrow"><div class="factkey">${escapeHtml(key)}</div><div class="factval">${escapeHtml(text)}</div></div>`;
+        })
+        .join('');
+      return `
+    <h2>${heading}</h2>
+    ${scene.subheading ? `<div class="sub">${escapeHtml(scene.subheading)}</div>` : ''}
+    <div class="hairline"></div>
+    <div class="facttable${dense}">${rows}</div>`;
+    }
+
+    case 'checklist': {
+      const cards = bullets
+        .map((bullet, index) => {
+          const { title, text } = splitBullet(bullet);
+          const wide =
+            bullets.length % 2 === 1 && index === bullets.length - 1
+              ? ' wide'
+              : '';
+          return `<div class="checkcard${wide}"><div class="checkmark">✓</div><div class="checkbody"><div class="checktitle">${escapeHtml(title)}</div><div class="checkdesc">${escapeHtml(text)}</div></div></div>`;
+        })
+        .join('');
+      return `
+    <h2>${heading}</h2>
+    ${scene.subheading ? `<div class="sub">${escapeHtml(scene.subheading)}</div>` : ''}
+    <div class="hairline"></div>
+    <div class="checkgrid">${cards}</div>`;
+    }
+
+    case 'summary': {
+      const [lead, ...points] = scene.bullets;
+      const pointsHtml = points.length
+        ? `<div class="sumgrid${points.length > 4 ? ' dense' : ''}">${points
+            .map(
+              (point, index) =>
+                `<div class="sumcard"><span class="sumidx">${String(index + 1).padStart(2, '0')}</span><span class="sumtext">${escapeHtml(point)}</span></div>`,
+            )
+            .join('')}</div>`
+        : '';
+      return `
+    <div class="sumhead">
+      <div class="kicker" style="margin-bottom:0">趋势总结</div>
+      <h2>${heading}</h2>
+      ${scene.subheading ? `<div class="sub">${escapeHtml(scene.subheading)}</div>` : ''}
+    </div>
+    ${lead ? `<div class="sumlead">${escapeHtml(lead)}</div>` : ''}
+    ${pointsHtml}`;
+    }
 
     case 'outro':
       return `
@@ -241,15 +341,13 @@ function renderBody(scene: VideoScene, date: string): string {
       <div class="kicker">THAT'S TODAY</div>
       <h1>${heading}</h1>
       <div class="rule"></div>
-      <div class="narration small clamp">${narration}</div>
       <div class="mastmeta" style="margin-top:60px">数据来源：Hacker News · ${escapeHtml(date)}</div>
     </div>`;
 
     default:
       return `
     <h2>${heading}</h2>
-    <div class="hairline"></div>
-    <p class="narration clamp">${narration}</p>`;
+    <div class="hairline"></div>`;
   }
 }
 
@@ -258,13 +356,17 @@ const SCENE_CHAPTER: Record<VideoSceneType, string> = {
   title: '开场',
   bullets: '快讯',
   list: '快讯',
-  article: '深讲',
+  article: '快讯',
   flash: '快讯',
-  stat: '深讲',
-  quote: '深讲',
-  compare: '深讲',
-  timeline: '深讲',
-  steps: '深讲',
+  stat: '快讯',
+  quote: '快讯',
+  compare: '快讯',
+  timeline: '快讯',
+  steps: '快讯',
+  bento: '快讯',
+  metrics: '快讯',
+  factsheet: '快讯',
+  checklist: '快讯',
   summary: '趋势',
   outro: '片尾',
 };
@@ -362,4 +464,15 @@ function splitBullet(bullet: string): { title: string; text: string } {
     title: bullet.slice(0, index).trim(),
     text: bullet.slice(index + 1).trim(),
   };
+}
+
+/** 按竖线拆分固定字段数，不足补空字符串 */
+function splitFields(bullet: string, count: number): string[] {
+  const parts = String(bullet ?? '')
+    .split('|')
+    .map((part) => part.trim());
+  while (parts.length < count) {
+    parts.push('');
+  }
+  return parts.slice(0, count);
 }
