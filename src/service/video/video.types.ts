@@ -45,6 +45,8 @@ export interface VideoScene {
   subheading?: string;
   narration: string;
   bullets: string[];
+  /** 场景对应入选新闻的 id（title/summary/outro 等整期场景缺省） */
+  sourceId?: number;
   /** 配音缓存键，基于 narration 计算 */
   sourceHash: string;
 }

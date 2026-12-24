@@ -73,6 +73,7 @@ export default () => {
       concurrency: parseInt(process.env.VIDEO_CONCURRENCY, 10) || 4,
       subtitleTailMs: parseInt(process.env.VIDEO_SUBTITLE_TAIL_MS, 10) || 150,
       modelType: process.env.VIDEO_MODEL_TYPE || 'flash',
+      frameTheme: process.env.VIDEO_FRAME_THEME || 'hn-newsprint',
     },
     HTTPS_PROXY: process.env.HTTPS_PROXY,
   };

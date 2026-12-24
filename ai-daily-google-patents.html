@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 日报 · Google Patents 零认证检索</title>
+<style>
+  :root{
+    --ink:#1a1a1a;
+    --muted:#6b6b6b;
+    --line:#e6e2da;
+    --paper:#faf8f4;
+    --card:#ffffff;
+    --accent:#0f766e;
+    --accent-soft:#e6f4f2;
+    --warn:#b45309;
+    --warn-soft:#fdf3e3;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html{-webkit-text-size-adjust:100%;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    line-height:1.7;
+    font-size:15px;
+    padding:32px 16px;
+  }
+  .page{
+    max-width:860px;
+    margin:0 auto;
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:14px;
+    box-shadow:0 2px 24px rgba(0,0,0,.05);
+    overflow:hidden;
+  }
+  /* Header */
+  header{
+    padding:28px 36px 24px;
+    border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,#ffffff 0%,#fbfaf7 100%);
+  }
+  .kicker{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    font-size:12px;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--accent);
+    font-weight:600;
+    margin-bottom:14px;
+  }
+  .kicker::before{
+    content:"";
+    width:22px;
+    height:2px;
+    background:var(--accent);
+    border-radius:2px;
+  }
+  h1{
+    font-size:25px;
+    line-height:1.35;
+    font-weight:700;
+    letter-spacing:-.01em;
+  }
+  h1 .sub{
+    display:block;
+    font-size:14px;
+    font-weight:400;
+    color:var(--muted);
+    margin-top:8px;
+    letter-spacing:0;
+  }
+  .meta{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px 20px;
+    margin-top:16px;
+    font-size:12.5px;
+    color:var(--muted);
+  }
+  .meta span{display:inline-flex;align-items:center;gap:6px;}
+  .meta i{
+    width:6px;height:6px;border-radius:50%;
+    background:var(--accent);
+    display:inline-block;
+  }
+  /* Body */
+  main{padding:28px 36px 8px;}
+  section{margin-bottom:26px;}
+  h2{
+    font-size:15px;
+    font-weight:700;
+    margin-bottom:12px;
+    padding-left:11px;
+    border-left:3px solid var(--accent);
+    line-height:1.3;
+  }
+  p{color:#333;}
+  .lede{
+    background:var(--accent-soft);
+    border-left:3px solid var(--accent);
+    border-radius:0 8px 8px 0;
+    padding:14px 18px;
+    font-size:14.5px;
+    color:#12403b;
+  }
+  .lede strong{color:var(--accent);}
+  /* Bullets */
+  ul{list-style:none;}
+  .facts li{
+    position:relative;
+    padding-left:18px;
+    margin-bottom:9px;
+    font-size:14px;
+    color:#2c2c2c;
+  }
+  .facts li::before{
+    content:"";
+    position:absolute;
+    left:2px;top:9px;
+    width:5px;height:5px;
+    border-radius:50%;
+    background:var(--accent);
+  }
+  .facts b{color:#111;font-weight:600;}
+  code{
+    background:#f3f1ec;
+    border:1px solid var(--line);
+    border-radius:4px;
+    padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12.5px;
+    color:#0b4f4a;
+    word-break:break-all;
+  }
+  /* Tables */
+  .table-wrap{overflow-x:auto;}
+  table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:13.5px;
+    margin-top:4px;
+  }
+  th{
+    text-align:left;
+    font-weight:600;
+    color:var(--muted);
+    font-size:12px;
+    text-transform:uppercase;
+    letter-spacing:.05em;
+    padding:9px 12px;
+    border-bottom:2px solid var(--line);
+    white-space:nowrap;
+  }
+  td{
+    padding:11px 12px;
+    border-bottom:1px solid var(--line);
+    vertical-align:top;
+  }
+  tr:last-child td{border-bottom:none;}
+  td.num{font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent);}
+  .hl-tag{
+    display:inline-block;
+    background:var(--warn-soft);
+    color:var(--warn);
+    font-size:11.5px;
+    font-weight:600;
+    padding:1px 7px;
+    border-radius:20px;
+    margin-left:6px;
+  }
+  /* Scenario grid */
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(2,1fr);
+    gap:12px;
+  }
+  .scenario{
+    border:1px solid var(--line);
+    border-radius:9px;
+    padding:13px 15px;
+    background:#fdfcfa;
+  }
+  .scenario h3{
+    font-size:13.5px;
+    font-weight:700;
+    margin-bottom:4px;
+    color:#1a1a1a;
+  }
+  .scenario p{font-size:12.8px;color:var(--muted);line-height:1.6;}
+  /* Quote */
+  .comment{
+    background:#fbfaf7;
+    border:1px solid var(--line);
+    border-radius:9px;
+    padding:16px 18px;
+    font-size:14px;
+    color:#333;
+  }
+  .comment p{margin:0;}
+  .comment strong{color:var(--accent);}
+  /* Footer */
+  footer{
+    padding:18px 36px 26px;
+    border-top:1px solid var(--line);
+    font-size:12px;
+    color:var(--muted);
+    display:flex;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap:8px;
+    background:#fbfaf7;
+  }
+  footer a{color:var(--accent);text-decoration:none;}
+  @media (max-width:640px){
+    body{padding:14px 10px;font-size:14px;}
+    header,main,footer{padding-left:20px;padding-right:20px;}
+    h1{font-size:20px;}
+    .grid{grid-template-columns:1fr;}
+  }
+  @media print{
+    body{padding:0;background:#fff;font-size:12px;}
+    .page{max-width:none;border:none;border-radius:0;box-shadow:none;}
+    header,main,footer{padding-left:0;padding-right:0;}
+    section{page-break-inside:avoid;margin-bottom:18px;}
+    .lede,.comment,.scenario{background:#f7f6f2 !important;}
+  }
+</style>
+</head>
+<body>
+<article class="page">
+
+  <header>
+    <div class="kicker">AI 日报 · 工具情报</div>
+    <h1>
+      Google Patents 零认证检索
+      <span class="sub">免 API Key 拉取 US / EP / WO / CN 专利，支持 MCP 与 CSV 导出</span>
+    </h1>
+    <div class="meta">
+      <span><i></i>数据公司 DataToll 推出</span>
+      <span><i></i>MCP + REST 双入口</span>
+      <span><i></i>免费额度：$0</span>
+    </div>
+  </header>
+
+  <main>
+
+    <section>
+      <div class="lede">
+        <strong>一句话：</strong>Google Patents 没有官方免费 REST API，DataToll 用 <strong>zero-auth</strong> 的 MCP 与 REST 接口补上了这块空白——无需密钥即可全文检索、按受让人/日期/法律状态过滤，并导出 CSV / JSON / Markdown。
+      </div>
+    </section>
+
+    <section>
+      <h2>核心信息</h2>
+      <ul class="facts">
+        <li><b>入口：</b>MCP 为 <code>POST https://datatoll.app/mcp</code>（工具 <code>extract_google_patents_intel</code>），REST 为 <code>/v1/extract/google-patents-intel</code>，全程无需 API Key。</li>
+        <li><b>免费配额：</b>每次调用最多 20 件，每 IP 每 24 小时 20 次调用，<b>单日上限约 400 件</b>，费用 <b>$0</b>。</li>
+        <li><b>安装：</b><code>npx -y google-patents-mcp</code>，适用于 Claude Desktop、Cursor、Windsurf。</li>
+        <li><b>字段契约：</b>SchemaGuard v0.1.0 校验 23 个字段；<code>publication_number</code>、<code>title</code>、<code>patent_url</code>、<code>country_code</code>、<code>detail_enriched</code> 5 个必填项 100% 非空，<b>必填字段漂移即计费 $0</b>。</li>
+        <li><b>增强抓取：</b>仅当 <code>include_details=true</code> 时抓取详情页，补齐 <code>claims_count</code>、CPC 层级、前向/后向引用数与 PDF 直链；快速检索只返回公开号、标题、受让人与摘要片段。</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>实测快照 · 固态电池专利（8 件，覆盖 WO / EP / US）</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>指标</th><th>结果</th><th>代表条目</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Active 专利</td>
+              <td class="num">3 / 8</td>
+              <td>US11239459B2（GM，Active，20 claims / 40 cites）</td>
+            </tr>
+            <tr>
+              <td>总权利要求</td>
+              <td class="num">136 条</td>
+              <td>US10967755B2（Zincfive，Active，21 claims / 27 cites）</td>
+            </tr>
+            <tr>
+              <td>前向引用总量</td>
+              <td class="num">189 次</td>
+              <td>EP4270718A1（Poweramp，Pending，17 claims / 25 cites）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>三种方案对比</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>方案</th><th>认证</th><th>成本与配额</th><th>输出与可靠性</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>DataToll Free MCP / REST</b></td>
+              <td>无</td>
+              <td>$0 · 每 IP 20 次/天，每次 ≤20 件</td>
+              <td>JSON / CSV / Markdown · SchemaGuard 校验</td>
+            </tr>
+            <tr>
+              <td><b>DataToll Apify Actor</b></td>
+              <td>Apify 账号</td>
+              <td>$0 起步费 · $0.80/千件（$5 额度约 6,200 件）</td>
+              <td>Excel / CSV / JSON · 空批次或漂移数据计费 $0</td>
+            </tr>
+            <tr>
+              <td><b>官方渠道</b></td>
+              <td>API Key / GCP 计费</td>
+              <td>有账户与配额限制</td>
+              <td>无官方 REST API；BigQuery 需 GCP 计费与 SQL 配置</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>适用场景</h2>
+      <div class="grid">
+        <div class="scenario">
+          <h3>现有技术筛查</h3>
+          <p>按前向引用排序，检查 CPC 分类与独立权利要求，快速定位核心专利。</p>
+        </div>
+        <div class="scenario">
+          <h3>受让人图谱</h3>
+          <p>对比企业、高校在 US / EP / WO / CN 的专利布局与申请量差异。</p>
+        </div>
+        <div class="scenario">
+          <h3>法律状态预筛</h3>
+          <p>在深度审查前批量过滤 active grants 与 pending / ceased 申请。</p>
+        </div>
+        <div class="scenario">
+          <h3>批量监控</h3>
+          <p>Apify Actor <code>tokenkite/google-patents-intel</code> 下载 CSV / JSON / Excel，或定时监控现有技术。</p>
+        </div>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-top:12px;">
+        示例输入：<code>{"include_details":true,"queries":["solid state battery"],"max_results":500}</code>
+      </p>
+    </section>
+
+    <section>
+      <div class="comment">
+        <p><strong>编辑点评：</strong>对想快速搭建专利检索能力的 AI 应用而言，MCP 形态的零认证接入确实降低了门槛；但它更像<b>研究原型工具而非生产数据源</b>。免费配额仅 400 件/天，批量处理需转 Apify；第三方对权利要求数、法律状态的解析存在偏差风险，关键决策前建议用 USPTO / EPO 官方数据交叉核验。将其与工商备案、招聘信息结合追踪技术商业化速度，是一个有价值的分析思路。</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <span>信息来源：DataToll 官方说明与 SchemaGuard 验证数据</span>
+    <span>AI 日报 · 工具情报单页 · 2026-12-23</span>
+  </footer>
+
+</article>
+</body>
+</html>
