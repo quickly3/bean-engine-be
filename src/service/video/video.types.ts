@@ -24,7 +24,7 @@ export type VideoSceneType =
   | 'article'
   | 'summary'
   | 'outro'
-  /** 快拍：单条新闻微场景，heading + 短 narration，无 bullets */
+  /** 轻量版式：单条新闻微场景，heading + 短 narration，无 bullets */
   | 'flash'
   /** 大数字版式：bullets[0] 为数字本身，bullets[1] 为数字含义 */
   | 'stat'
@@ -35,7 +35,15 @@ export type VideoSceneType =
   /** 时间线版式：bullets 每条为"时间|事件" */
   | 'timeline'
   /** 步骤版式：bullets 每条为一个动词开头的步骤短句 */
-  | 'steps';
+  | 'steps'
+  /** 便当格卡片版式：bullets 每条为"标签|正文"，4~6 张卡片 */
+  | 'bento'
+  /** 指标卡版式：bullets 每条为"数值|指标名|说明"，3~4 个指标 */
+  | 'metrics'
+  /** 字段表版式：bullets 每条为"字段|内容"，4~8 行 */
+  | 'factsheet'
+  /** 清单版式：bullets 每条为"标题|说明"，3~5 条 */
+  | 'checklist';
 
 /** P2 产出的单场景分镜 */
 export interface VideoScene {

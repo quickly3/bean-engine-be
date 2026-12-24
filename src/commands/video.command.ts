@@ -6,7 +6,7 @@ import { VideoStageService } from 'src/service/video/videoStage.service';
 @Command({
   name: 'video:daily',
   description:
-    '生成 AI 日报讲解视频，或分步调试各阶段。使用 `yarn cli video:daily --help` 查看帮助，使用 `yarn cli video:daily -c <command>` 执行子命令；不传 -c 时执行全流程。',
+    '生成 AI 日报讲解视频，或分步调试各阶段。使用 `yarn cli video:daily --help` 查看帮助，使用 `yarn cli video:daily -c <command>` 执行子命令；不传 -c 时执行全流程，可用 --from 从指定阶段开始。',
 })
 export class VideoDailyCommand extends CommandRunner {
   constructor(
@@ -23,9 +23,21 @@ export class VideoDailyCommand extends CommandRunner {
       switch (options?.command) {
         // 不传 -c：保持原有行为，执行全流程
         // yarn cli video:daily
+        // # 从配音阶段开始，跑后续 配音 → 画面截图 → 封面 → 合成质检
+        // yarn cli video:daily --date 2026-12-17 --from audio
+
+        // # 也可以用阶段序号
+        // yarn cli video:daily --from 3
+
+        // # Windows
+        // npm run cli -- video:daily --date 2026-12-17 --from audio
         case undefined:
         case 'all':
-          await this.videoStageService.runAll(options?.date, options?.thinking);
+          await this.videoStageService.runAll(
+            options?.date,
+            options?.thinking,
+            options?.from,
+          );
           break;
         // yarn cli video:daily -c fetchRaw [--date 2026-12-01]
         case 'fetchRaw':
@@ -122,13 +134,22 @@ export class VideoDailyCommand extends CommandRunner {
     return val;
   }
 
+  @Option({
+    flags: '-f, --from <stage>',
+    description:
+      '全流程从指定阶段开始执行：fetch/script/art/audio/frames/cover/compose 或 1~7，默认从取数开始',
+  })
+  getFrom(val: string): string {
+    return val;
+  }
+
   private printRuntimeGuide() {
     console.log('VideoDailyCommand 运行说明:');
     console.log(
-      'for linux   yarn cli video:daily -c <command> [--date <date>] [--scene <id>]',
+      'for linux   yarn cli video:daily -c <command> [--date <date>] [--scene <id>] [--from <stage>]',
     );
     console.log(
-      'for windows npm run cli -- video:daily -c <command> [--date <date>] [--scene <id>]',
+      'for windows npm run cli -- video:daily -c <command> [--date <date>] [--scene <id>] [--from <stage>]',
     );
     console.log('');
     console.log('可用子命令:');
@@ -154,6 +175,12 @@ export class VideoDailyCommand extends CommandRunner {
     );
     console.log('  yarn cli video:daily -c cover --date 2026-12-01');
     console.log('  yarn cli video:daily -c compose --date 2026-12-01');
+    console.log(
+      '  yarn cli video:daily --date 2026-12-01 --from audio  # 从配音阶段开始跑后续全流程',
+    );
+    console.log(
+      '  yarn cli video:daily --date 2026-12-01 --from 3  # 同上，按阶段序号',
+    );
     console.log(
       '  yarn cli video:daily --date 2026-12-01 --thinking  # 全流程 + thinking 模式',
     );
