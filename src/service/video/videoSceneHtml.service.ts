@@ -123,8 +123,9 @@ export class VideoSceneHtmlService {
     return result;
   }
 
-  /** 单页生成：校验失败带反馈重试一次，仍失败返回 undefined（回退模板） */
-  private async generateOne(
+  /** 单页生成：校验失败带反馈重试一次，仍失败返回 undefined（回退模板）。
+   *  公开给单条新闻场景页接口（HackNewsScenePageService）复用校验与重试逻辑 */
+  async generateOne(
     scene: VideoScene,
     item: VideoSourceItem | undefined,
     date: string,

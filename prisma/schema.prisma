@@ -135,10 +135,12 @@ model HackNews {
   domain       String?
   content      String?
   summary_cn   String?
+  scenePageGenerated Boolean @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @default(now()) @updatedAt
 
   videoAnalyses HackNewsVideoAnalysis[]
+  scenePage     HackNewsScenePage?
 
   @@index([type])
   @@index([time])
@@ -163,6 +165,23 @@ model HackNewsVideoAnalysis {
 
   @@unique([hackNewsId, reportDate])
   @@index([reportDate, selected])
+  @@schema("public")
+}
+
+// 单条新闻 AI 日报场景页：保存生成的完整页面 HTML，按摘要 hash 判断是否需要重新生成
+model HackNewsScenePage {
+  id         Int      @id @default(autoincrement())
+  hackNewsId Int      @unique
+  // 生成时所用中文摘要内容的 hash，摘要变化后自动重新生成
+  sourceHash String
+  html       String   @db.Text
+  // 生成日期（页面报头展示用）
+  date       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  hackNews HackNews @relation(fields: [hackNewsId], references: [id])
+
   @@schema("public")
 }
 
