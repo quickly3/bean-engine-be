@@ -16,6 +16,7 @@
 | CLI 命令与子命令                 | `src/commands/video.command.ts`                                                   |
 | 分步调度 / 工作目录              | `src/service/video/videoStage.service.ts`                                         |
 | 全流程编排 / 重试 / token 汇总   | `src/service/video/videoPipeline.service.ts`                                      |
+| P0 维度打分（dimensions）         | `src/service/hacknews/hackNewsVideoSelection.service.ts`                          |
 | P1/P2 取数与剧本                 | `src/service/video/videoScript.service.ts`                                        |
 | P3 配音与字幕                    | `src/service/video/videoAudio.service.ts`                                         |
 | P4 画面与封面                    | `src/service/video/videoFrame.service.ts`                                         |
@@ -46,13 +47,14 @@
 | `--date`        | 视频日期 `YYYY-MM-DD`，不传用当天                                                       |
 | `--thinking`    | 开启 LLM thinking 模式（全流程默认开启；分步子命令不受此选项控制，pipeline 直跑默认关闭） |
 | `-s, --scene`   | 仅处理指定场景 id（`segment`/`audio`/`frames` 可用），如 `s01`                    |
-| `-f, --from`    | 全流程从指定阶段开始执行：`fetch`/`script`/`art`/`audio`/`frames`/`cover`/`compose` 或 `1~7`，跳过之前的阶段并复用已有产物 |
+| `-f, --from`    | 全流程从指定阶段开始执行：`dimensions`/`fetch`/`script`/`art`/`audio`/`frames`/`cover`/`compose` 或 `1~8`，跳过之前的阶段并复用已有产物 |
 
 子命令：
 
 | 子命令          | 阶段    | 行为                                                                             |
 | --------------- | ------- | -------------------------------------------------------------------------------- |
-| `all`（默认） | P1~P6   | 全流程，产出 mp4 + meta.json                                                     |
+| `all`（默认） | P0~P6   | 全流程，产出 mp4 + meta.json                                                     |
+| `dimensions`  | P0      | 为视频日期对应候选（视频日期前一天）补齐缺失的 dimensions；已有完整 dimensions 跳过不重复生成，打印候选/跳过/本次生成/失败数量 |
 | `fetchRaw`    | —      | 拉取昨日原始新闻行写入 `output/video-news.json`（调试用）                      |
 | `fetch`       | P1      | 取数并写 `raw.json`                                                            |
 | `script`      | P2      | 取数 + 生成剧本写 `script.json`                                                |
@@ -64,7 +66,7 @@
 | `compose`     | P5/P6   | 复用已有截图、配音、字幕合成成片并质检；缺产物时报错并提示先执行对应子命令       |
 | `help`        | —      | 打印帮助                                                                         |
 
-示例：只调整了语速后，可从配音阶段重跑后续流程：`yarn cli video:daily --date 2026-12-17 --from audio`（等价于 `--from 4`）。
+示例：只调整了语速后，可从配音阶段重跑后续流程：`yarn cli video:daily --date 2026-12-17 --from audio`（等价于 `--from 5`）；只补维度可单独执行 `yarn cli video:daily -c dimensions --date 2026-12-27`（实际处理候选日期 2026-12-26）。
 
 ---
 
@@ -72,12 +74,23 @@
 
 1. 重置并开启 LLM token 统计。
 2. 统一 LLM 设置：`modelType`（pipeline 调用参数 > 配置 `video.modelType` > 默认 `flash`）与 `thinking` 写入 script / audio 两个服务，其内部所有 LLM 调用统一使用。
-3. 依次执行 7 个阶段：**取数 → 剧本改写 → 页面画面 → 配音 → 画面截图 → 封面 → 合成质检**；传 `--from` 时从指定阶段开始，跳过的阶段直接复用工作目录中已有产物（`raw.json`、`script.json`、`scene-html/*.html`、`audio/*.mp3` + `*.srt`、`frames/*.png`），缺少所需产物时直接报错并提示先执行对应阶段。
+3. 依次执行 8 个阶段：**维度打分（dimensions） → 取数 → 剧本改写 → 页面画面 → 配音 → 画面截图 → 封面 → 合成质检**；传 `--from` 时从指定阶段开始，跳过的阶段直接复用工作目录中已有产物（`raw.json`、`script.json`、`scene-html/*.html`、`audio/*.mp3` + `*.srt`、`frames/*.png`），缺少所需产物时直接报错并提示先执行对应阶段。
 4. 每个阶段失败自动**重试 1 次**（`withRetry`），再失败则整个流程失败退出。
-5. 成功后写 `meta.json`（date、videoPath、duration、sceneCount、sourceCount、voice、elapsedMs、tokenUsage）。
+5. 成功后写 `meta.json`（date、videoPath、duration、sceneCount、sourceCount、ttsProvider、voice、elapsedMs、tokenUsage）。
 6. 打印 token 用量汇总（调用次数、输入/输出/总 tokens、逐调用明细）。
 
 工作目录：`output/videos/{date}/`，自动创建。
+
+### 3.1 P0 维度打分（`dimensions`）
+
+- 在取数之前执行，调用 `HackNewsVideoSelectionService.analyzeCandidates(reportDate)`；`reportDate = 视频日期 - 1 天`（与候选新闻“昨日”取数口径一致；视频日期缺省为当天时即昨天）。
+- 候选口径与 P1 相同：`summary_cn` 非空、`category = AI_APPLICATION`、`createdAt` 在候选日整天。
+- **AI 应用类新闻的摘要阶段已合并打分**：摘要队列 worker（`fetchContentAndSummarize`）在生成 `summary_cn` 的同一次 LLM 调用中顺带输出六维打分（提示词 `SUMMARIZE_CONTENT_WITH_SELECTION_PROMPT`），成功后直接写入分析记录（create-only，不覆盖已有记录）。因此本阶段实际只需为摘要早于该功能上线、或合并打分缺失/解析失败的条目补分，绝大多数候选会被直接跳过。
+- 只为**缺少分析记录**或 **dimensions 缺失/不完整**的候选调用 LLM 生成：已有完整六维 dimensions 的条目直接跳过，不重复生成；同一天正在执行的打分任务会复用同一个 Promise，避免并发重复调用。
+- 已有分析记录但缺 dimensions 时只补齐 `dimensions`，不覆盖原有 `totalScore`、`reason`、`hook` 与人工终选状态 `selected`；无分析记录时创建完整分析记录。
+- 模型未返回有效 dimensions 或批次调用失败计入 `failed`，保留待下次运行补齐，不阻塞后续视频生成；数据库/查询异常按阶段级重试处理。
+- 维度打分复用选题打分逻辑，固定使用 `flash` + thinking 关闭（与 `ai-daily-report-video-selection.md` 一致），不受流程级 `modelType` / `thinking` 参数影响。
+- 本步骤不改变 P1.5 筛选规则（人工终选优先，否则 AI 自动筛选）。
 
 ---
 
@@ -95,9 +108,10 @@
 - 按 score 倒序取前 3 为 `top`。
 - 产出写 `raw.json`（`{ date, total, items, top }`）。
 
-### 4.3 AI 筛选（P1.5，`filterNewsIds`）
+### 4.3 筛选（P1.5，`filterNewsIds` 与人工终选优先）
 
-- 提示词 `VIDEO_NEWS_FILTER_PROMPT`：面向 18~35 岁开发者/AI 爱好者，只保留 7 分及以上的新闻，剔除讨论帖/论文/小版本迭代等，**最多保留 15 条**（代码 `MAX_SELECTED_NEWS = 15`）。
+- **人工终选优先**：先查询 `hack_news_video_analysis` 表中 `reportDate = 昨日 && selected = true` 的记录（交互选题流程保存，见 `ai-daily-report-video-selection.md`）；命中且合法 id ≥ 3 条 → 直接作为筛选结果，**跳过 AI 自动筛选**。
+- 无终选记录或终选 < 3 条 → 回退 `VIDEO_NEWS_FILTER_PROMPT` 自动筛选：面向 18~35 岁开发者/AI 爱好者，只保留 7 分及以上的新闻，剔除讨论帖/论文/小版本迭代等，**最多保留 15 条**（代码 `MAX_SELECTED_NEWS = 15`）。
 - 返回 id 数组；代码过滤为合法 id 并截断到 15。
 - 失败兜底：LLM 调用失败 → 取前 15 条全量；筛选结果 < 3 条 → 回退全量。
 
@@ -149,12 +163,19 @@
 
 ## 6. P3 配音与字幕（`synthesize`）
 
-### 6.1 配音（edge-tts）
+### 6.1 配音（kokoro / edge_tts）
 
-- 通过 Python 子进程调用 `edge_tts`（内嵌脚本），`boundary="WordBoundary"` 同步采集**词级时间戳**（存 `audio/{id}.mp3.words.json`）。
-- 配置：音色 `video.voice`（默认 `zh-CN-XiaohanNeural`）、备选音色 `video.fallbackVoice`（默认 `zh-CN-XiaoyiNeural`）、语速 `video.rate`（默认 `+0%`）、并发 `video.concurrency`（默认 4）。
-- 重试：单音色最多 3 次（退避 2s×次数，单次超时 120s）；主音色 3 次全败 → 切备选音色再来 3 次；仍失败则该阶段失败。
-- 各场景 mp3 写入 `audio/{id}.mp3`，narration 文本副本 `{id}.mp3.txt`。
+- 提供方由 `video.ttsProvider`（`VIDEO_TTS_PROVIDER`）控制，默认 `kokoro`，可选 `edge_tts`。**切换只需修改 `VIDEO_TTS_PROVIDER` 一行**：各提供方音色独立保存，互不影响。
+- **Kokoro（默认）**：通过本地 Python 子进程调用 `kokoro` + `misaki[zh]`，模型为 `hexgrad/Kokoro-82M-v1.1-zh`。
+  - 默认主音色 `zf_044`、备选音色 `zf_001`，语速 `video.kokoroSpeed`（`VIDEO_KOKORO_SPEED`，默认 `1.0`），推理设备 `video.kokoroDevice`（默认 `cpu`）。
+  - 支持中英混读：将 misaki 英文 G2P 作为 `en_callable` 注入中文管线，避免英文单词被移除。
+  - 仅裁掉首尾静音（保留 50ms 缓冲），输出统一为 24kHz 单声道 mp3（128kbps）。Kokoro 不提供词级时间戳。
+  - 模型目录 `video.kokoroModelDir`（默认 `~/.cache/kokoro/Kokoro-82M-v1.1-zh`，需包含 `config.json`、`kokoro-v1_1-zh.pth`、`voices/{voice}.pt`）；Python 依赖目录 `video.kokoroDepsPath`（默认 `~/.cache/kokoro/deps`，通过子进程 `PYTHONPATH` 注入）。模型目录不存在时阶段直接报错并提示检查 `VIDEO_KOKORO_MODEL_DIR`。
+- **edge-tts**：通过 Python 子进程调用 `edge_tts`（内嵌脚本），`boundary="WordBoundary"` 同步采集**词级时间戳**（存 `audio/{id}.mp3.words.json`）。
+  - 默认主音色 `VIDEO_EDGE_VOICE`=`zh-CN-XiaoxiaoNeural`、备选 `VIDEO_EDGE_FALLBACK_VOICE`=`zh-CN-XiaoyiNeural`，语速 `video.rate`（`VIDEO_TTS_RATE`，默认 `+0%`）。
+- **兼容旧配置**：未设置提供方专属音色变量时回退 `VIDEO_VOICE` / `VIDEO_FALLBACK_VOICE`。
+- 重试：单音色最多 3 次（退避 2s×次数；Kokoro 单次超时 300s，edge-tts 单次超时 120s）；主音色 3 次全败 → 切备选音色再来 3 次；仍失败则该阶段失败。
+- 各场景 mp3 写入 `audio/{id}.mp3`，narration 文本副本 `{id}.mp3.txt`。切换到 Kokoro 时会删除旧的 `{id}.mp3.words.json`，避免误用 edge-tts 旧时间轴。
 
 ### 6.2 AI 字幕切分与校验
 
@@ -168,7 +189,8 @@
 
 ### 6.3 时间轴对齐
 
-- 优先**词级对齐**：WordBoundary 词序列去标点后与 narration 一致才可用，否则回退**比例分配**（字数加权 + 英文半权重 + 句末加成 2；最短展示 1s 向相邻借时，末条对齐音频结尾）。
+- 优先**词级对齐**（仅 edge-tts）：WordBoundary 词序列去标点后与 narration 一致才可用，否则回退**比例分配**（字数加权 + 英文半权重 + 句末加成 2；最短展示 1s 向相邻借时，末条对齐音频结尾）。
+- **Kokoro 模式**：无词级时间戳，所有场景直接使用比例分配；日志显示“比例分配”，不再逐场景输出词级时间戳缺失告警。
 - 句间停顿：旧字幕额外停留 `video.subtitleTailMs`（默认 150ms）后切换；句内延到下一条开始保持连续。
 - 超过 **11 字/秒**（`MAX_CPS`）的字幕打告警日志。
 - 边界吸附：切分边界落在词中间时整词归并到前一条，保证字幕永不拆词。
@@ -220,8 +242,9 @@
 ### 8.2 拼接、背景音乐与响度
 
 - `concat.txt` → ffmpeg concat（`-c copy`）→ `merged.mp4`。
-- 背景音乐：默认读取 `assets/audio/news-bgm.mp3`（可用 `VIDEO_BGM_PATH` 替换；文件缺失或 `VIDEO_BGM_VOLUME=0` 时自动跳过），循环铺满全片、裁到成片时长，音量 `video.bgmVolume`（默认 `0.12`），淡入 1.5s、淡出 3s。
-- 人声侧链压低：`sidechaincompress=threshold=0.035:ratio=3:attack=25:release=500:makeup=1`，人声出现时自动压低 BGM，保证口播清晰。
+- 背景音乐：默认读取 `assets/audio/news-bgm.mp3`（可用 `VIDEO_BGM_PATH` 替换；文件缺失或 `VIDEO_BGM_VOLUME=0` 时自动跳过），循环铺满全片、裁到成片时长，音量 `video.bgmVolume`（默认 `0.17`），淡入 1.5s、淡出 3s。
+- BGM 柔化均衡：固定串联 `highpass=f=90,equalizer=f=3200:t=q:w=1.2:g=-3.5,treble=g=-2.5:f=6000`，切掉低频浑浊、压低抢口播的 3kHz 中高频与刺耳高频；节奏较密、音色偏亮的曲目也能保持不吵闹。
+- 人声侧链压低：`sidechaincompress=threshold=0.035:ratio=3.5:attack=20:release=650:makeup=1`，人声出现时自动压低 BGM（口播时比人声低约 19dB），适度延长的 release 避免句间停顿音乐回弹造成“一涌一涌”的抽吸感，保证口播清晰。
 - 统一响度：人声与 BGM `amix` 后执行 `loudnorm=I=-16:TP=-1.5:LRA=11`，视频流 copy，`+faststart`。
 - 成品：`daily-report-{date}.mp4`。
 
@@ -243,7 +266,7 @@ output/videos/{date}/
 ├─ audio/
 │  ├─ {id}.mp3               # 逐场景配音
 │  ├─ {id}.mp3.txt           # narration 文本副本
-│  ├─ {id}.mp3.words.json    # edge-tts 词级时间戳
+│  ├─ {id}.mp3.words.json    # edge-tts 词级时间戳（Kokoro 模式不产出）
 │  └─ {id}.srt               # 逐场景字幕（本地时间轴，烧录用）
 ├─ frames/{id}.png           # 逐场景画面
 ├─ cover.png                 # 封面
@@ -253,10 +276,10 @@ output/videos/{date}/
 ├─ subtitles.srt             # 全局字幕
 ├─ subtitles.txt             # 全局字幕纯文本副本
 ├─ daily-report-{date}.mp4   # 成品
-└─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/voice/elapsedMs/tokenUsage
+└─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/ttsProvider/voice/elapsedMs/tokenUsage
 ```
 
-背景音乐素材位于 `assets/audio/news-bgm.mp3`：当前曲目为 Grigoriy Nuzhny 的「Pop Two」（Mixkit 来源，Corporate Music，Relaxed / Insistent / Motivational / Lifestyle，2:20；Mixkit Stock Music Free License，允许在线视频/播客/社媒/广告等商用场景且免署名；不可用于电视广播、CD/DVD、游戏，也不可将其单独转售或重混为音乐发行）。替换时优先选时长 ≥ 成片时长、无人声、节奏平稳的曲目，并同步核对授权；不同曲目响度差异较大，换曲后需同步调整 `video.bgmVolume`。
+背景音乐素材位于 `assets/audio/news-bgm.mp3`：当前曲目为 Ahjay Stelino 的「Piano Reflections」（Mixkit 来源，Corporate Music，Reflective / Melancholic / Instrumental，3:19；Mixkit Stock Music Free License，允许在线视频/播客/社媒/广告等商用场景且免署名；不可用于电视广播、CD/DVD、游戏，也不可将其单独转售或重混为音乐发行）。替换时优先选时长 ≥ 成片时长、无人声、节奏平稳的曲目，并同步核对授权；不同曲目响度差异较大，换曲后需同步调整 `video.bgmVolume`。
 
 ---
 
@@ -265,9 +288,15 @@ output/videos/{date}/
 | 配置键                       | 环境变量                      | 默认值                     | 说明                                 |
 | ---------------------------- | ----------------------------- | -------------------------- | ------------------------------------ |
 | `video.python`             | `VIDEO_PYTHON`              | `python`                 | edge-tts 的 Python 解释器            |
-| `video.voice`              | `VIDEO_VOICE`               | `zh-CN-XiaohanNeural`    | 主音色                               |
-| `video.fallbackVoice`      | `VIDEO_FALLBACK_VOICE`      | `zh-CN-XiaoyiNeural`     | 备选音色                             |
-| `video.rate`               | `VIDEO_TTS_RATE`            | `+0%`                    | 语速                                 |
+| `video.ttsProvider`        | `VIDEO_TTS_PROVIDER`        | `kokoro`                 | 配音提供方：`kokoro` / `edge_tts`（切换只需改这一行） |
+| `video.voice`              | `VIDEO_KOKORO_VOICE` / `VIDEO_EDGE_VOICE` / `VIDEO_VOICE` | `zf_044`（Kokoro）/ `zh-CN-XiaoxiaoNeural`（edge-tts） | 当前提供方主音色；提供方专属变量优先，旧 `VIDEO_VOICE` 兜底 |
+| `video.fallbackVoice`      | `VIDEO_KOKORO_FALLBACK_VOICE` / `VIDEO_EDGE_FALLBACK_VOICE` / `VIDEO_FALLBACK_VOICE` | `zf_001`（Kokoro）/ `zh-CN-XiaoyiNeural`（edge-tts） | 备选音色；同上优先级 |
+| `video.rate`               | `VIDEO_TTS_RATE`            | `+0%`                    | edge-tts 语速                        |
+| `video.kokoroPython`       | `VIDEO_KOKORO_PYTHON`       | `VIDEO_PYTHON` 或 `python` | Kokoro 的 Python 解释器              |
+| `video.kokoroDepsPath`     | `VIDEO_KOKORO_DEPS_PATH`    | `~/.cache/kokoro/deps`   | Kokoro Python 依赖目录（注入 PYTHONPATH） |
+| `video.kokoroModelDir`     | `VIDEO_KOKORO_MODEL_DIR`    | `~/.cache/kokoro/Kokoro-82M-v1.1-zh` | Kokoro 模型目录（config、权重、voices） |
+| `video.kokoroDevice`       | `VIDEO_KOKORO_DEVICE`       | `cpu`                    | Kokoro 推理设备                      |
+| `video.kokoroSpeed`        | `VIDEO_KOKORO_SPEED`        | `1`                      | Kokoro 语速倍率                      |
 | `video.chromiumExecutable` | `VIDEO_CHROMIUM_EXECUTABLE` | —                         | Chromium 路径显式指定                |
 | `video.headless`           | `VIDEO_HEADLESS`            | `true`（`false` 除外） | 是否无头                             |
 | `video.sceneDelayMs`       | `VIDEO_SCENE_DELAY_MS`      | `800`                    | 逐张渲染模式间隔                     |
@@ -276,7 +305,7 @@ output/videos/{date}/
 | `video.modelType`          | `VIDEO_MODEL_TYPE`          | `flash`                  | 全流程 LLM 模型（`flash`/`pro`） |
 | `video.frameTheme`         | `VIDEO_FRAME_THEME`         | `hn-newsprint`           | 场景页面主题包                       |
 | `video.bgmPath`            | `VIDEO_BGM_PATH`            | `assets/audio/news-bgm.mp3` | 背景音乐文件路径（相对项目根目录）  |
-| `video.bgmVolume`          | `VIDEO_BGM_VOLUME`          | `0.12`                   | 背景音乐线性音量（`0` 关闭 BGM）     |
+| `video.bgmVolume`          | `VIDEO_BGM_VOLUME`          | `0.17`                   | 背景音乐线性音量（`0` 关闭 BGM）     |
 
 ---
 
@@ -284,12 +313,13 @@ output/videos/{date}/
 
 | 环节                        | 失败处理                                                               |
 | --------------------------- | ---------------------------------------------------------------------- |
-| 阶段级（P1~P6）             | 重试 1 次，再失败整体退出                                              |
+| 阶段级（P0~P6）             | 重试 1 次，再失败整体退出                                              |
+| P0 维度打分（dimensions）   | 已有完整 dimensions 跳过；LLM 批次失败/无效结果计入 failed 并保留待补齐，不阻塞主流程；数据库/查询异常重试 |
 | P1 取数 < 3 条              | 直接抛错                                                               |
 | P1.5 AI 筛选失败            | 取前 15 条全量；筛选后 < 3 条回退全量                                  |
 | P2 剧本                     | 最多 4 次，带违规反馈重试；仍违规采用最后一次并告警；JSON 损坏自动修复 |
 | P2 摘要超长                 | 概述段提取 → 码点安全截断                                             |
-| P3 TTS                      | 3 次退避重试 → 备选音色再 3 次                                        |
+| P3 TTS                      | 3 次退避重试 → 备选音色再 3 次；Kokoro 模型目录缺失直接报错             |
 | P3 AI 字幕切分失败/校验不过 | 回退规则切分（`segment` 子命令可单独调试定位）                       |
 | P3 词级时间戳缺失/校验不过  | 回退比例分配                                                           |
 | P4 字体未加载               | 截图前等待 `document.fonts.ready`                                    |

@@ -20,9 +20,12 @@ const SUBTITLE_STYLE =
 /** 背景音乐淡入/淡出时长（秒） */
 const BGM_FADE_IN_SECONDS = 1.5;
 const BGM_FADE_OUT_SECONDS = 3;
-/** 侧链压低参数：人声出现时自动压低 BGM，保证口播清晰 */
+/** BGM 柔化均衡：切掉低频浑浊与 3kHz 附近抢口播的中高频，降低高频刺耳感 */
+const BGM_EQ_FILTER =
+  'highpass=f=90,equalizer=f=3200:t=q:w=1.2:g=-3.5,treble=g=-2.5:f=6000';
+/** 侧链压低参数：人声出现时压低 BGM，并适度延长 release 避免句间停顿中音乐回弹“一涌一涌” */
 const BGM_DUCK_FILTER =
-  'sidechaincompress=threshold=0.035:ratio=3:attack=25:release=500:makeup=1';
+  'sidechaincompress=threshold=0.035:ratio=3.5:attack=20:release=650:makeup=1';
 
 export interface ComposeResult {
   videoPath: string;
@@ -206,7 +209,7 @@ export class VideoComposeService {
         3,
       )},asetpts=PTS-STARTPTS,volume=${bgmVolume.toFixed(
         3,
-      )},afade=t=in:st=0:d=${fadeIn.toFixed(
+      )},${BGM_EQ_FILTER},afade=t=in:st=0:d=${fadeIn.toFixed(
         3,
       )},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeOut.toFixed(
         3,
@@ -265,7 +268,7 @@ export class VideoComposeService {
   private resolveBgmVolume(): number {
     const volume = this.configService.get<number>('video.bgmVolume');
     if (typeof volume !== 'number' || !Number.isFinite(volume)) {
-      return 0.12;
+      return 0.11;
     }
     return Math.min(Math.max(volume, 0), 1);
   }

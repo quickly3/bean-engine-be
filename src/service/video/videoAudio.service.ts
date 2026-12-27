@@ -109,6 +109,18 @@ interface WordTiming {
   text: string;
 }
 
+type TtsProvider = 'kokoro' | 'edge_tts';
+
+/** Kokoro 本地 TTS 运行参数 */
+interface KokoroTtsOptions {
+  /** 依赖目录（kokoro / misaki / torch 等），通过 PYTHONPATH 注入 */
+  depsPath: string;
+  /** Kokoro 模型目录（config.json、kokoro-v1_1-zh.pth、voices/*.pt） */
+  modelDir: string;
+  device: string;
+  speed: number;
+}
+
 /** 调试用：单场景 AI 字幕切分与校验结果 */
 export interface SubtitleSegmentDebug {
   sceneId: string;
@@ -152,6 +164,88 @@ async def main():
 asyncio.run(main())
 `;
 
+/**
+ * 通过本地 Kokoro-82M-v1.1-zh 合成中文配音（支持中英混读）。
+ * Kokoro 不提供词级时间戳，字幕由 TS 侧按比例分配；
+ * 生成后仅裁掉首尾静音，输出统一为 24kHz 单声道 mp3。
+ */
+const KOKORO_TTS_SCRIPT = `
+import os, sys, subprocess, warnings
+warnings.filterwarnings("ignore")
+import numpy as np
+import soundfile as sf
+
+def main():
+    text_path, media_path, voice, speed, model_dir, device = sys.argv[1:7]
+    config_path = os.path.join(model_dir, "config.json")
+    model_path = os.path.join(model_dir, "kokoro-v1_1-zh.pth")
+    voice_path = voice if voice.endswith(".pt") else os.path.join(model_dir, "voices", f"{voice}.pt")
+    if not os.path.isfile(voice_path):
+        raise RuntimeError(f"Kokoro 音色文件不存在: {voice_path}")
+    if not os.path.isfile(config_path) or not os.path.isfile(model_path):
+        raise RuntimeError(f"Kokoro 模型文件缺失: {model_dir}")
+    with open(text_path, encoding="utf-8") as f:
+        text = f.read().strip()
+    if not text:
+        raise RuntimeError("配音文本为空")
+
+    from kokoro import KModel, KPipeline
+    repo_id = "hexgrad/Kokoro-82M-v1.1-zh"
+    en_pipe = KPipeline(lang_code="a", repo_id=repo_id, model=False)
+    def en_callable(value):
+        result = next(en_pipe(value), None)
+        return result.phonemes if result is not None else ""
+    model = KModel(config=config_path, model=model_path).eval()
+    pipe = KPipeline(
+        lang_code="z",
+        repo_id=repo_id,
+        model=model,
+        device=device,
+        en_callable=en_callable,
+    )
+    chunks = []
+    for _gs, _ps, audio in pipe(text, voice=voice_path, speed=float(speed)):
+        chunks.append(audio.numpy() if hasattr(audio, "numpy") else audio)
+    if not chunks:
+        raise RuntimeError("Kokoro 未返回音频")
+    wav = np.concatenate(chunks).astype(np.float32)
+
+    # 仅裁掉首尾静音，避免场景开头出现数百毫秒空白；保留 50ms 缓冲
+    frame = 240
+    hop = 240
+    levels = np.array([
+        float(np.sqrt(np.mean(wav[i:i + frame] ** 2) + 1e-12))
+        for i in range(0, max(1, len(wav) - frame + 1), hop)
+    ])
+    active = np.where(20 * np.log10(levels + 1e-12) > -45)[0]
+    if len(active):
+        start = max(0, int(active[0]) * hop - int(0.05 * 24000))
+        end = min(len(wav), int(active[-1]) * hop + frame + int(0.05 * 24000))
+        wav = wav[start:end]
+
+    wav_path = media_path + ".kokoro.wav"
+    sf.write(wav_path, wav, 24000)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", wav_path, "-ar", "24000", "-ac", "1", "-b:a", "128k",
+                media_path,
+            ],
+            check=True,
+        )
+    finally:
+        if os.path.exists(wav_path):
+            os.remove(wav_path)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+`;
+
 @Injectable()
 export class VideoAudioService {
   private readonly logger = new Logger(VideoAudioService.name);
@@ -178,18 +272,41 @@ export class VideoAudioService {
     const audioDir = path.join(workdir, 'audio');
     fs.mkdirSync(audioDir, { recursive: true });
 
-    const python = this.configService.get<string>('video.python') || 'python';
+    const provider = this.resolveTtsProvider();
+    const python =
+      (provider === 'kokoro'
+        ? this.configService.get<string>('video.kokoroPython')
+        : this.configService.get<string>('video.python')) || 'python';
     const voice =
-      this.configService.get<string>('video.voice') || 'zh-CN-XiaohanNeural';
+      this.configService.get<string>('video.voice') ||
+      (provider === 'kokoro' ? 'zf_044' : 'zh-CN-XiaoxiaoNeural');
     const fallbackVoice =
       this.configService.get<string>('video.fallbackVoice') ||
-      'zh-CN-XiaoyiNeural';
+      (provider === 'kokoro' ? 'zf_001' : 'zh-CN-XiaoyiNeural');
     const rate = this.configService.get<string>('video.rate') || '+0%';
     const concurrency =
       this.configService.get<number>('video.concurrency') || 4;
     // 尾停留时长（VIDEO_SUBTITLE_TAIL_MS，默认 150ms）：句间停顿时旧字幕额外停留的时长
     const cueTailSeconds =
       (this.configService.get<number>('video.subtitleTailMs') || 150) / 1000;
+    const kokoro: KokoroTtsOptions = {
+      depsPath: this.configService.get<string>('video.kokoroDepsPath') || '',
+      modelDir: this.configService.get<string>('video.kokoroModelDir') || '',
+      device: this.configService.get<string>('video.kokoroDevice') || 'cpu',
+      speed: this.configService.get<number>('video.kokoroSpeed') || 1,
+    };
+    if (provider === 'kokoro') {
+      if (!kokoro.modelDir || !fs.existsSync(kokoro.modelDir)) {
+        throw new Error(
+          `Kokoro 模型目录不存在：${kokoro.modelDir}，请检查 VIDEO_KOKORO_MODEL_DIR`,
+        );
+      }
+      if (!kokoro.depsPath || !fs.existsSync(kokoro.depsPath)) {
+        this.logger.warn(
+          `Kokoro 依赖目录不存在：${kokoro.depsPath}，将尝试使用 Python 默认环境`,
+        );
+      }
+    }
 
     const total = script.scenes.length;
     const stageStart = Date.now();
@@ -204,10 +321,15 @@ export class VideoAudioService {
       },
     );
 
-    // 并发合成：edge-tts 是独立 python 进程，可安全并行
+    // 并发合成：TTS 是独立 python 进程，可安全并行
     this.logger.log(
-      `开始配音：${total} 个场景，并发数 ${Math.min(concurrency, total)}`,
+      `开始配音：${total} 个场景，提供方 ${provider}，主音色 ${voice}，并发数 ${Math.min(concurrency, total)}`,
     );
+    if (provider === 'kokoro') {
+      this.logger.log(
+        'Kokoro 不提供词级时间戳，字幕将按场景时长比例分配',
+      );
+    }
     let done = 0;
     await this.runPool(script.scenes, concurrency, async (scene) => {
       const mediaPath = path.join(audioDir, `${scene.id}.mp3`);
@@ -217,10 +339,12 @@ export class VideoAudioService {
       await this.speak(
         scene.narration,
         mediaPath,
+        provider,
         python,
         voice,
         fallbackVoice,
         rate,
+        kokoro,
       );
       done++;
       this.logProgress(`配音 ${done}/${total}`, `${scene.id} 完成`, stageStart);
@@ -234,11 +358,14 @@ export class VideoAudioService {
     for (const scene of script.scenes) {
       const mediaPath = path.join(audioDir, `${scene.id}.mp3`);
       const duration = await probeDuration(mediaPath);
-      const words = this.readWordTimeline(
-        `${mediaPath}.words.json`,
-        scene.narration,
-      );
-      if (!words) {
+      const words =
+        provider === 'edge_tts'
+          ? this.readWordTimeline(
+              `${mediaPath}.words.json`,
+              scene.narration,
+            )
+          : null;
+      if (!words && provider === 'edge_tts') {
         this.logger.warn(
           `场景 ${scene.id} 词级时间戳缺失或校验未通过，字幕回退比例分配`,
         );
@@ -345,72 +472,131 @@ export class VideoAudioService {
     return `${Math.floor(seconds / 60)}m${seconds % 60}s`;
   }
 
+  private resolveTtsProvider(): TtsProvider {
+    const raw = (
+      this.configService.get<string>('video.ttsProvider') || 'kokoro'
+    )
+      .trim()
+      .toLowerCase();
+    if (raw === 'kokoro') {
+      return 'kokoro';
+    }
+    if (raw === 'edge_tts' || raw === 'edge-tts' || raw === 'edge') {
+      return 'edge_tts';
+    }
+    throw new Error(
+      `不支持的配音提供方 "${raw}"，可选值：kokoro / edge_tts`,
+    );
+  }
+
   private async speak(
     text: string,
     mediaPath: string,
+    provider: TtsProvider,
     python: string,
     voice: string,
     fallbackVoice: string,
     rate: string,
+    kokoro: KokoroTtsOptions,
   ): Promise<void> {
     const textPath = `${mediaPath}.txt`;
     const wordsPath = `${mediaPath}.words.json`;
     fs.writeFileSync(textPath, text, 'utf-8');
+    if (provider === 'kokoro') {
+      // 切换提供方时清理旧 edge-tts 词级时间戳，避免误用旧时间轴
+      fs.rmSync(wordsPath, { force: true });
+    }
 
     try {
       await this.speakWithRetry(
+        provider,
         python,
         textPath,
         mediaPath,
         wordsPath,
         voice,
         rate,
+        kokoro,
       );
     } catch (error) {
       this.logger.warn(
         `主音色 ${voice} 合成失败，改用备选音色 ${fallbackVoice}: ${this.errorMessage(error)}`,
       );
       await this.speakWithRetry(
+        provider,
         python,
         textPath,
         mediaPath,
         wordsPath,
         fallbackVoice,
         rate,
+        kokoro,
       );
     }
   }
 
   private async speakWithRetry(
+    provider: TtsProvider,
     python: string,
     textPath: string,
     mediaPath: string,
     wordsPath: string,
     voice: string,
     rate: string,
+    kokoro: KokoroTtsOptions,
   ): Promise<void> {
-    const args = [
-      '-c',
-      EDGE_TTS_SCRIPT,
-      textPath,
-      mediaPath,
-      voice,
-      rate,
-      wordsPath,
-    ];
+    const providerLabel = provider === 'kokoro' ? 'Kokoro' : 'edge-tts';
+    const args =
+      provider === 'kokoro'
+        ? [
+            '-c',
+            KOKORO_TTS_SCRIPT,
+            textPath,
+            mediaPath,
+            voice,
+            String(kokoro.speed),
+            kokoro.modelDir,
+            kokoro.device,
+          ]
+        : [
+            '-c',
+            EDGE_TTS_SCRIPT,
+            textPath,
+            mediaPath,
+            voice,
+            rate,
+            wordsPath,
+          ];
+    const execOptions: {
+      timeout: number;
+      maxBuffer: number;
+      env?: NodeJS.ProcessEnv;
+    } = {
+      timeout: provider === 'kokoro' ? 300_000 : 120_000,
+      maxBuffer: MAX_BUFFER,
+    };
+    if (provider === 'kokoro') {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        PYTHONIOENCODING: 'utf-8',
+      };
+      if (kokoro.depsPath && fs.existsSync(kokoro.depsPath)) {
+        env.PYTHONPATH = env.PYTHONPATH
+          ? `${kokoro.depsPath}${path.delimiter}${env.PYTHONPATH}`
+          : kokoro.depsPath;
+      }
+      execOptions.env = env;
+    }
 
     let lastError: unknown;
     for (let attempt = 1; attempt <= TTS_ATTEMPTS; attempt++) {
       try {
-        await execFileAsync(python, args, {
-          timeout: 120_000,
-          maxBuffer: MAX_BUFFER,
-        });
+        await execFileAsync(python, args, execOptions);
         return;
       } catch (error) {
         lastError = error;
         this.logger.warn(
-          `edge-tts 第 ${attempt}/${TTS_ATTEMPTS} 次失败: ${this.errorMessage(error)}`,
+          `${providerLabel} 第 ${attempt}/${TTS_ATTEMPTS} 次失败: ${this.errorMessage(error)}`,
         );
         if (attempt < TTS_ATTEMPTS) {
           await this.sleep(2000 * attempt);
@@ -418,7 +604,9 @@ export class VideoAudioService {
       }
     }
 
-    throw new Error(`edge-tts 合成失败: ${this.errorMessage(lastError)}`);
+    throw new Error(
+      `${providerLabel} 合成失败: ${this.errorMessage(lastError)}`,
+    );
   }
 
   /**

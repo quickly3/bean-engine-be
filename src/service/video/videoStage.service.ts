@@ -8,6 +8,7 @@ import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
 import { VideoSceneHtmlService } from './videoSceneHtml.service';
 import { VideoComposeService } from './videoCompose.service';
+import { HackNewsVideoSelectionService } from 'src/service/hacknews/hackNewsVideoSelection.service';
 import { probeDuration } from './utils/ffmpeg.util';
 import {
   SceneAudio,
@@ -32,7 +33,24 @@ export class VideoStageService {
     private readonly frameService: VideoFrameService,
     private readonly sceneHtmlService: VideoSceneHtmlService,
     private readonly composeService: VideoComposeService,
+    private readonly videoSelectionService: HackNewsVideoSelectionService,
   ) {}
+
+  /** P0 维度打分：为候选新闻补齐缺失的 dimensions（已有完整维度直接跳过） */
+  async generateDimensions(date?: string): Promise<void> {
+    const day = date || moment().format('YYYY-MM-DD');
+    const reportDate =
+      this.videoSelectionService.getReportDateForVideoDate(day);
+    const result =
+      await this.videoSelectionService.analyzeCandidates(reportDate);
+
+    console.log(`\n视频日期: ${day}`);
+    console.log(`候选日期(reportDate): ${reportDate}`);
+    console.log(`候选新闻: ${result.total} 条`);
+    console.log(`已有 dimensions 跳过: ${result.skipped} 条`);
+    console.log(`本次生成 dimensions: ${result.analyzedNow} 条`);
+    console.log(`失败（下次运行会重试）: ${result.failed} 条`);
+  }
 
   /** 全流程（默认开启 thinking 模式）；from 可指定从某个阶段开始 */
   async runAll(date?: string, thinking = true, from?: string): Promise<void> {

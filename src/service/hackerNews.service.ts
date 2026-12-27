@@ -15,7 +15,11 @@ import { HACKNEWS_DAILY_REPORT_PROMPT } from 'src/prompts/hacknews-daily-report.
 import { REFINE_SUBCATEGORIES_PROMPT } from 'src/prompts/refine-subcategories.prompt';
 import { HACKNEWS_CATEGORY } from 'src/enum/enum';
 import { GEN_SUBCATEGORIES_PROMPT } from 'src/prompts/gen-subcategories.prompt';
-import { SUMMARIZE_CONTENT_PROMPT } from 'src/prompts/summarize-content.prompt';
+import {
+  SUMMARIZE_CONTENT_PROMPT,
+  SUMMARIZE_CONTENT_WITH_SELECTION_PROMPT,
+} from 'src/prompts/summarize-content.prompt';
+import { HackNewsVideoSelectionService } from './hacknews/hackNewsVideoSelection.service';
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import { DeepSeekService } from './ai/deepseek.service';
@@ -39,6 +43,7 @@ export class HackerNewsService {
     private readonly prisma: PrismaService,
     private readonly deepSeekService: DeepSeekService,
     private readonly arkAiService: ArkAiService,
+    private readonly videoSelectionService: HackNewsVideoSelectionService,
   ) {}
   headers = {
     'User-Agent':
@@ -508,6 +513,7 @@ export class HackerNewsService {
    * 1. 从 DB 获取记录的 url
    * 2. 调用 DeepSeek fetchPage 抓取网页内容（Markdown），保存到 content 字段
    * 3. 调用 LLM 用中文提取重要内容，保存到 summary_cn 字段
+   *    AI 应用类新闻在同一次调用中顺带完成选题六维打分并落库（已有分析记录则跳过）
    * @param id HackerNews 记录 ID
    */
   async fetchContentAndSummarize(id: number) {
@@ -581,16 +587,299 @@ export class HackerNewsService {
       `[${id}] 正文已保存（${sourceText.length} 字符），正在生成中文摘要...`,
     );
 
-    const prompt = `${SUMMARIZE_CONTENT_PROMPT}\n\n标题：${record.title ?? ''}\n\n正文：\n${sourceText.slice(0, 30000)}`;
-    const summaryCn = await this.callLLM(prompt);
+    // AI 应用类新闻：摘要与选题六维打分合并进同一次 LLM 调用，省掉后续单独的批量打分请求
+    const withSelection =
+      record.category === HACKNEWS_CATEGORY.AI_APPLICATION;
+    let summaryCn = '';
+    let selectionSaved: { created: boolean; reason: string } | null = null;
+
+    if (withSelection) {
+      const prompt = `${SUMMARIZE_CONTENT_WITH_SELECTION_PROMPT}\n\n标题：${record.title ?? ''}\n\n正文：\n${sourceText.slice(0, 30000)}`;
+      const parsed = this.parseSummaryWithSelection(
+        await this.callLLM(prompt),
+      );
+      summaryCn = parsed.summaryCn;
+
+      selectionSaved = await this.videoSelectionService.saveSelectionFromSummary({
+        hackNewsId: id,
+        createdAt: record.createdAt,
+        totalScore: parsed.selection?.totalScore,
+        dimensions: parsed.selection?.dimensions,
+        reason: parsed.selection?.reason,
+        hook: parsed.selection?.hook,
+      });
+    } else {
+      const prompt = `${SUMMARIZE_CONTENT_PROMPT}\n\n标题：${record.title ?? ''}\n\n正文：\n${sourceText.slice(0, 30000)}`;
+      summaryCn = await this.callLLM(prompt);
+    }
 
     await this.prisma.hackNews.update({
       where: { id },
       data: { summary_cn: summaryCn },
     });
-    console.log(`[${id}] 中文摘要已保存`);
+    if (selectionSaved) {
+      console.log(
+        `[${id}] 中文摘要已保存；选题打分${
+          selectionSaved.created
+            ? '已落库'
+            : `未落库（${selectionSaved.reason}，由后续维度打分兜底）`
+        }`,
+      );
+    } else {
+      console.log(`[${id}] 中文摘要已保存`);
+    }
 
-    return { id, contentLength: sourceText.length, summaryCn };
+    return {
+      id,
+      contentLength: sourceText.length,
+      summaryCn,
+      selectionSaved: selectionSaved?.created ?? false,
+    };
+  }
+
+  /**
+   * 解析「摘要 + 选题打分」合并输出：
+   * 模型未按 JSON 输出时整段视为纯摘要（打分交给后续维度打分兜底）；
+   * JSON 损坏时先做字符串内裸控制字符/尾逗号修复再解析，仍失败则抛错等待重试
+   */
+  private parseSummaryWithSelection(text: string): {
+    summaryCn: string;
+    selection?: {
+      totalScore?: number;
+      dimensions?: unknown;
+      reason?: string;
+      hook?: string;
+    };
+  } {
+    const cleaned = (text || '')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start === -1 || end <= start) {
+      return { summaryCn: cleaned };
+    }
+
+    const jsonText = cleaned.slice(start, end + 1);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch {
+      try {
+        parsed = JSON.parse(this.repairJsonText(jsonText));
+      } catch {
+        // 常见损坏：summary_cn 字符串内含未转义双引号，repair 状态机会提前截断字符串。
+        // 改为按字段直接抢救，摘要救得出来就落库，打分交给后续维度打分兜底
+        const salvaged = this.salvageSummaryWithSelection(jsonText);
+        if (salvaged) {
+          console.log(
+            '合并输出 JSON 修复失败，已按字段抢救出摘要，打分可能缺失',
+          );
+          return salvaged;
+        }
+        throw new Error('摘要合并输出 JSON 解析失败');
+      }
+    }
+
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof (parsed as Record<string, unknown>).summary_cn !== 'string'
+    ) {
+      throw new Error('摘要合并输出缺少 summary_cn 字符串字段');
+    }
+
+    const obj = parsed as {
+      summary_cn: string;
+      selection?: unknown;
+    };
+    return {
+      summaryCn: obj.summary_cn,
+      selection: this.normalizeSelection(obj.selection),
+    };
+  }
+
+  /**
+   * 从损坏的 JSON 文本中按字段抢救：
+   * 1) 定位 "summary_cn" 的字符串值（以 "selection" 键或文本末尾为界）；
+   * 2) 定位 "selection" 的花括号子对象，单独尝试解析
+   */
+  private salvageSummaryWithSelection(jsonText: string): {
+    summaryCn: string;
+    selection?: {
+      totalScore?: number;
+      dimensions?: unknown;
+      reason?: string;
+      hook?: string;
+    };
+  } | null {
+    const summary = this.extractJsonStringValue(jsonText, 'summary_cn');
+    if (!summary) {
+      return null;
+    }
+
+    let selection;
+    const selIdx = jsonText.indexOf('"selection"');
+    if (selIdx !== -1) {
+      const braceStart = jsonText.indexOf('{', selIdx);
+      const objText =
+        braceStart !== -1 ? this.extractBalancedObject(jsonText, braceStart) : null;
+      if (objText) {
+        let sel: unknown;
+        try {
+          sel = JSON.parse(objText);
+        } catch {
+          try {
+            sel = JSON.parse(this.repairJsonText(objText));
+          } catch {
+            sel = null;
+          }
+        }
+        if (sel) {
+          selection = this.normalizeSelection(sel);
+        }
+      }
+    }
+    return { summaryCn: summary, selection };
+  }
+
+  /** 提取 JSON 对象中指定键的字符串值（容忍值内含未转义引号，以相邻键名或文本末尾为界） */
+  private extractJsonStringValue(text: string, key: string): string | null {
+    const keyIdx = text.indexOf(`"${key}"`);
+    if (keyIdx === -1) {
+      return null;
+    }
+    const colonIdx = text.indexOf(':', keyIdx);
+    if (colonIdx === -1) {
+      return null;
+    }
+    const openQuote = text.indexOf('"', colonIdx);
+    if (openQuote === -1) {
+      return null;
+    }
+    let stop = text.length;
+    const nextKeyIdx = text.indexOf('"selection"', openQuote + 1);
+    if (nextKeyIdx !== -1) {
+      stop = nextKeyIdx;
+    }
+    const raw = text
+      .slice(openQuote + 1, stop)
+      .replace(/["\s,]+$/, '')
+      .replace(/\\(.)/g, (_, c: string) => {
+        if (c === 'n') return '\n';
+        if (c === 't') return '\t';
+        if (c === 'r') return '';
+        return c;
+      });
+    return raw || null;
+  }
+
+  /** 从 startIdx 起提取一个配平的花括号对象（字符串感知），未配平返回 null */
+  private extractBalancedObject(text: string, startIdx: number): string | null {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = startIdx; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\') {
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          return text.slice(startIdx, i + 1);
+        }
+      }
+    }
+    return null;
+  }
+
+  private normalizeSelection(raw: unknown): {
+    totalScore?: number;
+    dimensions?: unknown;
+    reason?: string;
+    hook?: string;
+  } | undefined {
+    if (!raw || typeof raw !== 'object') {
+      return undefined;
+    }
+    const obj = raw as {
+      totalScore?: unknown;
+      dimensions?: unknown;
+      reason?: unknown;
+      hook?: unknown;
+    };
+    return {
+      totalScore:
+        typeof obj.totalScore === 'number' ? obj.totalScore : undefined,
+      dimensions: obj.dimensions,
+      reason: typeof obj.reason === 'string' ? obj.reason : undefined,
+      hook: typeof obj.hook === 'string' ? obj.hook : undefined,
+    };
+  }
+
+  /**
+   * 逐字符修复 JSON 文本：只处理字符串字面量内部的裸控制字符与对象/数组末尾的逗号
+   */
+  private repairJsonText(text: string): string {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (const ch of text) {
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+          out += ch;
+          continue;
+        }
+        if (ch === '\\') {
+          escaped = true;
+          out += ch;
+          continue;
+        }
+        if (ch === '"') {
+          inString = false;
+          out += ch;
+          continue;
+        }
+        if (ch === '\n') {
+          out += '\\n';
+          continue;
+        }
+        if (ch === '\r') {
+          continue;
+        }
+        if (ch === '\t') {
+          out += '\\t';
+          continue;
+        }
+        out += ch;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      }
+      out += ch;
+    }
+    return out.replace(/,\s*([}\]])/g, '$1');
   }
 
   /**

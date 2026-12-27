@@ -44,6 +44,7 @@ import { VideoAudioService } from 'src/service/video/videoAudio.service';
 import { VideoFrameService } from 'src/service/video/videoFrame.service';
 import { VideoSceneHtmlService } from 'src/service/video/videoSceneHtml.service';
 import { VideoComposeService } from 'src/service/video/videoCompose.service';
+import { HackNewsVideoSelectionService } from 'src/service/hacknews/hackNewsVideoSelection.service';
 import { AuthModule } from './auth.module';
 import { UserCommand } from 'src/commands/user.command';
 
@@ -107,6 +108,7 @@ import { UserCommand } from 'src/commands/user.command';
     VideoFrameService,
     VideoSceneHtmlService,
     VideoComposeService,
+    HackNewsVideoSelectionService,
     UserCommand,
   ],
 })

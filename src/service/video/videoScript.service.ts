@@ -119,8 +119,22 @@ export class VideoScriptService {
       );
     }
 
-    // AI 筛选：只保留适合口播讲解的新闻，失败或结果过少时回退为全量
-    const filteredIds = await this.filterNewsIds(items);
+    // 筛选：优先使用人工终选名单（交互选题保存的结果），无终选时走 AI 自动筛选
+    const manualIds = await this.getManualSelectedIds(items);
+    let filteredIds: number[];
+    if (manualIds.length >= 3) {
+      this.logger.log(
+        `使用人工终选名单：${manualIds.length} 条，跳过 AI 自动筛选`,
+      );
+      filteredIds = manualIds;
+    } else {
+      if (manualIds.length > 0) {
+        this.logger.warn(
+          `人工终选名单仅 ${manualIds.length} 条（不足 3 条），回退 AI 自动筛选`,
+        );
+      }
+      filteredIds = await this.filterNewsIds(items);
+    }
     let finalItems = filteredIds
       ? items.filter((item) => filteredIds.includes(item.id))
       : items;
@@ -138,6 +152,35 @@ export class VideoScriptService {
     this.logger.log(`取数完成：${finalItems.length}/${items.length} 条新闻`);
 
     return { total: finalItems.length, items: finalItems, top };
+  }
+
+  /**
+   * 读取交互选题保存的人工终选名单（昨日 selected = true 的记录），
+   * 过滤为当前候选集内合法 id 并截断到上限；无终选记录时返回空数组
+   */
+  private async getManualSelectedIds(items: VideoSourceItem[]): Promise<number[]> {
+    const yesterday = moment().subtract(1, 'day').format('YYYY-MM-DD');
+    try {
+      const rows = await this.prisma.hackNewsVideoAnalysis.findMany({
+        where: {
+          reportDate: new Date(`${yesterday}T00:00:00.000Z`),
+          selected: true,
+        },
+        select: { hackNewsId: true },
+        orderBy: { totalScore: 'desc' },
+      });
+      const validIds = new Set(items.map((item) => item.id));
+      return [
+        ...new Set(rows.map((row) => row.hackNewsId).filter((id) => validIds.has(id))),
+      ].slice(0, MAX_SELECTED_NEWS);
+    } catch (error) {
+      this.logger.warn(
+        `读取人工终选名单失败，回退 AI 自动筛选: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+      return [];
+    }
   }
 
   /**

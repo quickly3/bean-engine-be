@@ -104,6 +104,8 @@ export interface VideoMeta {
   duration: number;
   sceneCount: number;
   sourceCount: number;
+  /** 配音提供方：kokoro / edge_tts */
+  ttsProvider?: string;
   voice: string;
   elapsedMs: number;
   /** 全流程 AI token 用量汇总，未使用 AI 接口时缺省 */

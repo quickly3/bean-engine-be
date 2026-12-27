@@ -138,9 +138,31 @@ model HackNews {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @default(now()) @updatedAt
 
+  videoAnalyses HackNewsVideoAnalysis[]
+
   @@index([type])
   @@index([time])
   @@index([domain])
+  @@schema("public")
+}
+
+// 视频日报交互选题：AI 吸引力打分 + 人工终选结果，按 (hackNewsId, reportDate) 唯一
+model HackNewsVideoAnalysis {
+  id         Int      @id @default(autoincrement())
+  hackNewsId Int
+  reportDate DateTime @db.Date
+  totalScore Int      @default(0)
+  dimensions Json?
+  reason     String?
+  hook       String?
+  selected   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  hackNews HackNews @relation(fields: [hackNewsId], references: [id])
+
+  @@unique([hackNewsId, reportDate])
+  @@index([reportDate, selected])
   @@schema("public")
 }
 
