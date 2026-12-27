@@ -200,6 +200,17 @@ export class VideoSceneHtmlService {
       ];
     }
 
+    // 字号可读性兜底：禁止通过内联小字号把过多内容硬塞进一页
+    const inlineFontSizes = [
+      ...body.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/gi),
+    ].map((match) => Number(match[1]));
+    const tooSmall = inlineFontSizes.filter((size) => size < 26);
+    if (tooSmall.length) {
+      return [
+        `出现了过小的内联字号：${[...new Set(tooSmall)].join('、')}px。正文不得小于 26px，请删掉内联 font-size 改用主题默认字号，或精简内容、改用 .two-col / .briefgrid 等双栏版式。`,
+      ];
+    }
+
     const allowedTags = new Set(this.theme().allowedTags);
     const tags = [...body.matchAll(/<\/?\s*([a-zA-Z][a-zA-Z0-9-]*)/g)].map(
       (match) => match[1].toLowerCase(),

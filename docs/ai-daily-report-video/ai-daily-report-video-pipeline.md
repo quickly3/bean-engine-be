@@ -186,13 +186,16 @@
 
 ## 7. P4 画面与封面（`renderScenes` / `renderCover`）
 
-- Playwright Chromium 截图，**1920×1080**、`deviceScaleFactor: 1`；截图前等待 `document.fonts.ready` 并执行 `__fitStage()` 自适应缩放。
+- Playwright Chromium 截图，**1920×1080**、`deviceScaleFactor: 1`；截图前等待 `document.fonts.ready` 并执行 `__fitStage()`：内容超出 `1640×808` 内容区时，先给 `.fit` 加 `.fit-compact` 收紧间距与次级字号，仍放不下才整体等比缩小，尽量避免整页文字被缩得过小。
 - 每个场景一张：`frames/{id}.png`；封面：`cover.png`（标题 + 日期 + 场景数）。
 - 并发模式（`video.concurrency` > 1）：多 Page 同时渲染；并发 = 1 时逐张渲染且每张间隔 `video.sceneDelayMs`（默认 800ms，便于观察）。
 - 浏览器可执行文件选择顺序：`video.chromiumExecutable` 显式配置 > 有头模式用本机 ms-playwright 完整版 Chromium（headless shell 不支持有头）> 无头模式用项目 `.browsers` 下的 headless shell。
 - `video.headless` 控制是否有头（默认 true）。
 - 场景版式由 `scene.template.ts` 按 `scene.type` 渲染（title/bullets/list/article/summary/outro/flash/stat/quote/compare/timeline/steps/bento/metrics/factsheet/checklist）；`article`/`flash` 采用双栏编号卡片（`.briefgrid`），bento 为便当格卡片、metrics 为指标卡、factsheet 为字段表、checklist 为对勾清单卡；`stat` 为左数字/右支撑要点的双栏结构；`quote` 为左引文/右背景要点的双栏结构；`summary` 为顶部标题 + 核心判断条 + 支撑信号卡片的趋势板。
-- 全局字体使用 `Noto Sans SC`（思源黑体）为主字体，`Microsoft YaHei` 兜底；不使用斜体字。
+- 主题包 `hn-newsprint` 统一定义报头、幽灵序号、章节进度条与全部场景版式：暖白纸底、无衬线粗体层级、卡片式信息块；全局字体使用 `Noto Sans SC`（思源黑体）为主字体，`Microsoft YaHei` 兜底；全站不使用斜体字（含 `em`/`i` 等标签）。
+- 主题配色采用「HN 橙品牌色 + 场景强调色」：`title/outro/article/flash/bento/bullets/list` 用 HN 橙，`metrics/stat` 用钴蓝，`timeline/steps/checklist/summary` 用青绿，`compare` 用紫罗兰，`factsheet` 用琥珀，`quote` 用莓红；报头、章节进度条和封面保持品牌橙统一，幽灵序号、顶部色条、背景柔光随场景强调色变化；bento / metrics / brief / summary 卡片内部按序轮换橙、蓝、青、琥珀、莓红、紫色，compare 左右两栏分别为蓝/莓红双色。
+- 字号可读性基线（1920×1080）：`h2` 68px、`sub` 30px、`rowtext` 33px（compact 30px）、`brieftext` 29px（dense 26px）、`bentotext` 28px、`factval` 29px（dense 26px）、`tltext` 31px、`metricdesc` 26px、`sumtext` 27px；`statnum` 默认 164px、`huge` 改为相对字号 1.28em；`__fitStage` 仅在极端超长页面启用 `.fit-compact` 后才做整体缩放。
+- 页面 HTML 提示词（`VIDEO_SCENE_HTML_PROMPT`）与代码校验共同约束：禁止内联 `font-size` 小于 26px；一页最多 1 个 `.statnum` 且 ≤3 条支撑要点；常规页面 ≤3 个内容块，超过 5 条要点用 `.rows.two-col` 两栏或双栏卡片；颜色由主题自动分配，`.accent` 每页仅强调 2~4 处。
 - 场景模板只渲染 heading/subheading/bullets 等画面元素，不渲染 `narration` 文本；`narration` 仅通过 P5 底部烧录字幕呈现。
 
 ---
@@ -214,10 +217,12 @@
 - 字幕样式（ASS）：`Microsoft YaHei`、`FontSize=18`（ASS 384×288 坐标系按 3.75 倍缩放后约 67px）、深色字 `#141414`、无描边无阴影、底部居中 `MarginV=16`、`WrapStyle=2` 禁自动换行（配合单条 16 字上限保证永远单行）。
 - `apad` 把音频补齐到片段时长，保证音视频流等长。
 
-### 8.2 拼接与响度
+### 8.2 拼接、背景音乐与响度
 
 - `concat.txt` → ffmpeg concat（`-c copy`）→ `merged.mp4`。
-- 统一响度：`loudnorm=I=-16:TP=-1.5:LRA=11`，视频流 copy，`+faststart`。
+- 背景音乐：默认读取 `assets/audio/news-bgm.mp3`（可用 `VIDEO_BGM_PATH` 替换；文件缺失或 `VIDEO_BGM_VOLUME=0` 时自动跳过），循环铺满全片、裁到成片时长，音量 `video.bgmVolume`（默认 `0.12`），淡入 1.5s、淡出 3s。
+- 人声侧链压低：`sidechaincompress=threshold=0.035:ratio=3:attack=25:release=500:makeup=1`，人声出现时自动压低 BGM，保证口播清晰。
+- 统一响度：人声与 BGM `amix` 后执行 `loudnorm=I=-16:TP=-1.5:LRA=11`，视频流 copy，`+faststart`。
 - 成品：`daily-report-{date}.mp4`。
 
 ### 8.3 质检（不合格直接失败）
@@ -251,6 +256,8 @@ output/videos/{date}/
 └─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/voice/elapsedMs/tokenUsage
 ```
 
+背景音乐素材位于 `assets/audio/news-bgm.mp3`：当前曲目为 Grigoriy Nuzhny 的「Pop Two」（Mixkit 来源，Corporate Music，Relaxed / Insistent / Motivational / Lifestyle，2:20；Mixkit Stock Music Free License，允许在线视频/播客/社媒/广告等商用场景且免署名；不可用于电视广播、CD/DVD、游戏，也不可将其单独转售或重混为音乐发行）。替换时优先选时长 ≥ 成片时长、无人声、节奏平稳的曲目，并同步核对授权；不同曲目响度差异较大，换曲后需同步调整 `video.bgmVolume`。
+
 ---
 
 ## 10. 配置项（`src/config/index.ts` → `video.*`）
@@ -267,6 +274,9 @@ output/videos/{date}/
 | `video.concurrency`        | `VIDEO_CONCURRENCY`         | `4`                      | 配音/截图并发数                      |
 | `video.subtitleTailMs`     | `VIDEO_SUBTITLE_TAIL_MS`    | `150`                    | 句间停顿旧字幕额外停留               |
 | `video.modelType`          | `VIDEO_MODEL_TYPE`          | `flash`                  | 全流程 LLM 模型（`flash`/`pro`） |
+| `video.frameTheme`         | `VIDEO_FRAME_THEME`         | `hn-newsprint`           | 场景页面主题包                       |
+| `video.bgmPath`            | `VIDEO_BGM_PATH`            | `assets/audio/news-bgm.mp3` | 背景音乐文件路径（相对项目根目录）  |
+| `video.bgmVolume`          | `VIDEO_BGM_VOLUME`          | `0.12`                   | 背景音乐线性音量（`0` 关闭 BGM）     |
 
 ---
 

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import * as path from 'path';
 import { hasAudioStream, probeDuration, runFfmpeg } from './utils/ffmpeg.util';
@@ -16,6 +17,13 @@ const FPS = 30;
 const SUBTITLE_STYLE =
   'FontName=Microsoft YaHei,FontSize=18,PrimaryColour=&H00141414,OutlineColour=&H00000000,BorderStyle=1,Outline=0,Shadow=0,Alignment=2,MarginV=16,WrapStyle=2';
 
+/** 背景音乐淡入/淡出时长（秒） */
+const BGM_FADE_IN_SECONDS = 1.5;
+const BGM_FADE_OUT_SECONDS = 3;
+/** 侧链压低参数：人声出现时自动压低 BGM，保证口播清晰 */
+const BGM_DUCK_FILTER =
+  'sidechaincompress=threshold=0.035:ratio=3:attack=25:release=500:makeup=1';
+
 export interface ComposeResult {
   videoPath: string;
   duration: number;
@@ -24,6 +32,8 @@ export interface ComposeResult {
 @Injectable()
 export class VideoComposeService {
   private readonly logger = new Logger(VideoComposeService.name);
+
+  constructor(private readonly configService: ConfigService) {}
 
   /**
    * P5/P6：逐场景合成片段（含本地字幕烧录）→ 拼接 → 统一响度 → 质检
@@ -125,13 +135,100 @@ export class VideoComposeService {
     );
 
     const outputName = `daily-report-${script.date}.mp4`;
-    this.logProgress('成片', '统一响度', stageStart);
+    const bgmPath = this.resolveBgmPath();
+    const bgmVolume = this.resolveBgmVolume();
+    const useBgm = Boolean(bgmPath) && bgmVolume > 0;
+
+    this.logProgress(
+      '成片',
+      useBgm ? '混入背景音乐并统一响度' : '统一响度',
+      stageStart,
+    );
+    if (bgmPath && bgmVolume > 0) {
+      const mergedPath = path.join(workdir, 'merged.mp4');
+      const totalDuration = await probeDuration(mergedPath);
+      await this.mixWithBgm(
+        mergedPath,
+        bgmPath,
+        bgmVolume,
+        totalDuration,
+        outputName,
+        workdir,
+      );
+    } else {
+      await runFfmpeg(
+        [
+          '-i',
+          'merged.mp4',
+          '-af',
+          'loudnorm=I=-16:TP=-1.5:LRA=11',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-ar',
+          '48000',
+          '-movflags',
+          '+faststart',
+          outputName,
+        ],
+        { cwd: workdir },
+      );
+    }
+
+    const videoPath = path.join(workdir, outputName);
+    const duration = await this.qualityCheck(videoPath);
+    this.logProgress('质检', `时长 ${duration.toFixed(1)}s`, stageStart);
+
+    return { videoPath, duration };
+  }
+
+  /**
+   * 把循环铺满全片的背景音乐与人声混合：
+   * 人声作为侧链信号自动压低 BGM，首尾淡入淡出，最后统一响度。
+   */
+  private async mixWithBgm(
+    mergedPath: string,
+    bgmPath: string,
+    bgmVolume: number,
+    duration: number,
+    outputName: string,
+    workdir: string,
+  ): Promise<void> {
+    const fadeIn = Math.min(BGM_FADE_IN_SECONDS, duration / 2);
+    const fadeOut = Math.min(BGM_FADE_OUT_SECONDS, duration);
+    const fadeOutStart = Math.max(0, duration - fadeOut);
+    const filter = [
+      '[0:a]aformat=sample_rates=48000:channel_layouts=stereo,asplit=2[voice][sidechain]',
+      `[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${duration.toFixed(
+        3,
+      )},asetpts=PTS-STARTPTS,volume=${bgmVolume.toFixed(
+        3,
+      )},afade=t=in:st=0:d=${fadeIn.toFixed(
+        3,
+      )},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeOut.toFixed(
+        3,
+      )}[bgm]`,
+      `[bgm][sidechain]${BGM_DUCK_FILTER}[duck]`,
+      '[voice][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]',
+    ].join(';');
+
     await runFfmpeg(
       [
         '-i',
-        'merged.mp4',
-        '-af',
-        'loudnorm=I=-16:TP=-1.5:LRA=11',
+        mergedPath,
+        '-stream_loop',
+        '-1',
+        '-i',
+        bgmPath,
+        '-filter_complex',
+        filter,
+        '-map',
+        '0:v',
+        '-map',
+        '[aout]',
         '-c:v',
         'copy',
         '-c:a',
@@ -146,12 +243,31 @@ export class VideoComposeService {
       ],
       { cwd: workdir },
     );
+  }
 
-    const videoPath = path.join(workdir, outputName);
-    const duration = await this.qualityCheck(videoPath);
-    this.logProgress('质检', `时长 ${duration.toFixed(1)}s`, stageStart);
+  /** 背景音乐路径：相对路径按项目根目录解析，文件缺失时跳过 BGM */
+  private resolveBgmPath(): string | undefined {
+    const configured = this.configService.get<string>('video.bgmPath');
+    if (!configured) {
+      return undefined;
+    }
+    const fullPath = path.isAbsolute(configured)
+      ? configured
+      : path.resolve(process.cwd(), configured);
+    if (!fs.existsSync(fullPath)) {
+      this.logger.warn(`背景音乐不存在，跳过 BGM：${fullPath}`);
+      return undefined;
+    }
+    return fullPath;
+  }
 
-    return { videoPath, duration };
+  /** 背景音乐线性音量（video.bgmVolume，0 表示关闭） */
+  private resolveBgmVolume(): number {
+    const volume = this.configService.get<number>('video.bgmVolume');
+    if (typeof volume !== 'number' || !Number.isFinite(volume)) {
+      return 0.12;
+    }
+    return Math.min(Math.max(volume, 0), 1);
   }
 
   /** 打印形如 [片段合成 5/12] s05（已耗时 1m03s） 的进度日志 */

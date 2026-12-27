@@ -74,6 +74,12 @@ export default () => {
       subtitleTailMs: parseInt(process.env.VIDEO_SUBTITLE_TAIL_MS, 10) || 150,
       modelType: process.env.VIDEO_MODEL_TYPE || 'flash',
       frameTheme: process.env.VIDEO_FRAME_THEME || 'hn-newsprint',
+      bgmPath: process.env.VIDEO_BGM_PATH || 'assets/audio/news-bgm.mp3',
+      bgmVolume:
+        process.env.VIDEO_BGM_VOLUME !== undefined &&
+        Number.isFinite(Number(process.env.VIDEO_BGM_VOLUME))
+          ? Number(process.env.VIDEO_BGM_VOLUME)
+          : 0.12,
     },
     HTTPS_PROXY: process.env.HTTPS_PROXY,
   };
