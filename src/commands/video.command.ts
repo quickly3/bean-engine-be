@@ -90,6 +90,14 @@ export class VideoDailyCommand extends CommandRunner {
         case 'compose':
           await this.videoStageService.compose(options?.date);
           break;
+        // yarn cli video:daily -c bilibili [--date 2026-12-01]
+        case 'bilibili':
+          await this.videoStageService.generateBilibiliDesc(options?.date);
+          break;
+        // yarn cli video:daily -c bilibiliCover [--date 2026-12-01]
+        case 'bilibiliCover':
+          await this.videoStageService.renderBilibiliCover(options?.date);
+          break;
         case 'help':
           this.printRuntimeGuide();
           break;
@@ -141,7 +149,7 @@ export class VideoDailyCommand extends CommandRunner {
   @Option({
     flags: '-f, --from <stage>',
     description:
-      '全流程从指定阶段开始执行：dimensions/fetch/script/art/audio/frames/cover/compose 或 1~8，默认从维度打分开始',
+      '全流程从指定阶段开始执行：dimensions/fetch/script/art/audio/frames/cover/compose/bilibili/bilibiliCover 或 1~10，默认从维度打分开始',
   })
   getFrom(val: string): string {
     return val;
@@ -182,6 +190,12 @@ export class VideoDailyCommand extends CommandRunner {
     );
     console.log('  yarn cli video:daily -c cover --date 2026-12-01');
     console.log('  yarn cli video:daily -c compose --date 2026-12-01');
+    console.log(
+      '  yarn cli video:daily -c bilibili --date 2026-12-01  # 生成 B站投稿简介 Markdown',
+    );
+    console.log(
+      '  yarn cli video:daily -c bilibiliCover --date 2026-12-01  # 生成 B站投稿封面 PNG',
+    );
     console.log(
       '  yarn cli video:daily --date 2026-12-01 --from audio  # 从配音阶段开始跑后续全流程',
     );
@@ -246,6 +260,16 @@ export class VideoDailyCommand extends CommandRunner {
       {
         name: 'compose',
         description: 'P5/P6 合成质检：复用已有截图、配音、字幕合成成片并质检',
+      },
+      {
+        name: 'bilibili',
+        description:
+          'P7 B站简介：依据剧本与新闻摘要生成 bilibili.md（标题、简介、分区、标签）',
+      },
+      {
+        name: 'bilibiliCover',
+        description:
+          'P8 B站封面：AI 生成封面文案并渲染 bilibili-cover.png（1920×1080）',
       },
       {
         name: 'help',

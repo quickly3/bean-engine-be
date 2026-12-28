@@ -205,6 +205,30 @@ export class VideoFrameService {
     return coverPath;
   }
 
+  /**
+   * 将完整 HTML 渲染为 PNG 截图（供封面类模板复用浏览器与字体加载逻辑）。
+   * 模板可自带 window.__fitStage 自适应脚本，存在时在截图前执行。
+   */
+  async renderHtmlToPng(html: string, outPath: string): Promise<string> {
+    const browser = await this.launchBrowser();
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 1920, height: 1080 },
+        deviceScaleFactor: 1,
+      });
+      await page.setContent(html, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() =>
+        (window as unknown as { __fitStage?: () => void }).__fitStage?.(),
+      );
+      await page.screenshot({ path: outPath });
+      await page.close();
+    } finally {
+      await browser.close();
+    }
+    return outPath;
+  }
+
   /** 当前配置的视频页面主题包（video.frameTheme，默认 hn-newsprint） */
   private theme() {
     return resolveTheme(this.configService.get<string>('video.frameTheme'));

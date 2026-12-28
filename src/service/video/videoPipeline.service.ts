@@ -8,7 +8,9 @@ import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
 import { VideoSceneHtmlService } from './videoSceneHtml.service';
 import { VideoComposeService } from './videoCompose.service';
+import { VideoBilibiliService } from './videoBilibili.service';
 import {
+  BILIBILI_FILE_NAME,
   SceneAudio,
   SceneFrame,
   TokenUsageSummary,
@@ -16,6 +18,7 @@ import {
   VideoScript,
   VideoSource,
 } from './video.types';
+
 import { DeepSeekService } from 'src/service/ai/deepseek.service';
 import { HackNewsVideoSelectionService } from 'src/service/hacknews/hackNewsVideoSelection.service';
 import { probeDuration } from './utils/ffmpeg.util';
@@ -26,7 +29,7 @@ export interface RunVideoPipelineOptions {
   modelType?: 'flash' | 'pro';
   /** 是否开启 LLM thinking 模式，默认关闭 */
   thinking?: boolean;
-  /** 从指定阶段开始执行：dimensions/fetch/script/art/audio/frames/cover/compose 或 1~8 */
+  /** 从指定阶段开始执行：dimensions/fetch/script/art/audio/frames/cover/compose/bilibili/bilibiliCover 或 1~10 */
   from?: string;
 }
 
@@ -39,6 +42,8 @@ const PIPELINE_STAGE_NAMES = [
   '画面截图',
   '封面',
   '合成质检',
+  'B站简介',
+  'B站封面',
 ];
 const PIPELINE_STAGE_KEYS = [
   'dimensions',
@@ -49,6 +54,8 @@ const PIPELINE_STAGE_KEYS = [
   'frames',
   'cover',
   'compose',
+  'bilibili',
+  'bilibiliCover',
 ];
 const PIPELINE_STAGE_ALIASES: Record<string, number> = {
   '1': 0,
@@ -79,6 +86,15 @@ const PIPELINE_STAGE_ALIASES: Record<string, number> = {
   compose: 7,
   合成: 7,
   合成质检: 7,
+  '9': 8,
+  bilibili: 8,
+  b站: 8,
+  简介: 8,
+  B站简介: 8,
+  '10': 9,
+  bilibilicover: 9,
+  b站封面: 9,
+  B站封面: 9,
 };
 
 @Injectable()
@@ -92,6 +108,7 @@ export class VideoPipelineService {
     private readonly frameService: VideoFrameService,
     private readonly sceneHtmlService: VideoSceneHtmlService,
     private readonly composeService: VideoComposeService,
+    private readonly bilibiliService: VideoBilibiliService,
     private readonly deepSeekService: DeepSeekService,
     private readonly selectionService: HackNewsVideoSelectionService,
   ) {}
@@ -141,10 +158,12 @@ export class VideoPipelineService {
     this.scriptService.modelType = modelType;
     this.audioService.modelType = modelType;
     this.sceneHtmlService.modelType = modelType;
+    this.bilibiliService.modelType = modelType;
     const thinking = options.thinking ?? false;
     this.scriptService.thinking = thinking;
     this.audioService.thinking = thinking;
     this.sceneHtmlService.thinking = thinking;
+    this.bilibiliService.thinking = thinking;
 
     const startedAt = Date.now();
     const stages = PIPELINE_STAGE_NAMES;
@@ -215,6 +234,7 @@ export class VideoPipelineService {
         }
       }
       script = await this.withRetry(nextStage(), () =>
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
         this.scriptService.buildScript(source!, date, workdir),
       );
       this.logger.log(
@@ -270,6 +290,28 @@ export class VideoPipelineService {
     );
 
     const rawSource = source || this.readRawSource(workdir);
+
+    let bilibiliPath: string | undefined;
+    if (startIndex <= 8) {
+      const info = await this.withRetry(nextStage(), () =>
+        this.bilibiliService.generateDesc(script, rawSource, workdir),
+      );
+      bilibiliPath = path.join(workdir, BILIBILI_FILE_NAME);
+      this.logger.log(
+        `[阶段 ${stageIndex}/${stages.length}] B站简介完成：${bilibiliPath}（分区 ${info.分区}/${info.二级分区}，标签 ${info.标签.length} 个）`,
+      );
+    }
+
+    let bilibiliCoverPath: string | undefined;
+    if (startIndex <= 9) {
+      bilibiliCoverPath = await this.withRetry(nextStage(), () =>
+        this.bilibiliService.generateCover(script, workdir),
+      );
+      this.logger.log(
+        `[阶段 ${stageIndex}/${stages.length}] B站封面完成：${bilibiliCoverPath}`,
+      );
+    }
+
     const ttsProvider =
       this.configService.get<string>('video.ttsProvider') || 'kokoro';
     const meta: VideoMeta = {
@@ -283,6 +325,8 @@ export class VideoPipelineService {
         this.configService.get<string>('video.voice') ||
         (ttsProvider === 'kokoro' ? 'zf_044' : 'zh-CN-XiaoxiaoNeural'),
       elapsedMs: Date.now() - startedAt,
+      bilibiliPath,
+      bilibiliCoverPath,
     };
 
     fs.writeFileSync(
@@ -308,7 +352,7 @@ export class VideoPipelineService {
     const index = PIPELINE_STAGE_ALIASES[key];
     if (index === undefined) {
       throw new Error(
-        `未知的起始阶段 "${from}"，可选：${PIPELINE_STAGE_KEYS.join('/')} 或 1~8`,
+        `未知的起始阶段 "${from}"，可选：${PIPELINE_STAGE_KEYS.join('/')} 或 1~10`,
       );
     }
     return index;

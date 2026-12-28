@@ -47,7 +47,7 @@
 | `--date`        | 视频日期 `YYYY-MM-DD`，不传用当天                                                       |
 | `--thinking`    | 开启 LLM thinking 模式（全流程默认开启；分步子命令不受此选项控制，pipeline 直跑默认关闭） |
 | `-s, --scene`   | 仅处理指定场景 id（`segment`/`audio`/`frames` 可用），如 `s01`                    |
-| `-f, --from`    | 全流程从指定阶段开始执行：`dimensions`/`fetch`/`script`/`art`/`audio`/`frames`/`cover`/`compose` 或 `1~8`，跳过之前的阶段并复用已有产物 |
+| `-f, --from`    | 全流程从指定阶段开始执行：`dimensions`/`fetch`/`script`/`art`/`audio`/`frames`/`cover`/`compose`/`bilibili`/`bilibiliCover` 或 `1~10`，跳过之前的阶段并复用已有产物 |
 
 子命令：
 
@@ -64,6 +64,8 @@
 | `frames`      | P4      | 场景截图（同上复用剧本）                                                         |
 | `cover`       | P4      | 渲染 `cover.png`                                                               |
 | `compose`     | P5/P6   | 复用已有截图、配音、字幕合成成片并质检；缺产物时报错并提示先执行对应子命令       |
+| `bilibili`    | P7      | 依据剧本与新闻摘要生成 B站投稿信息 `bilibili.md`（标题、简介、分区、标签）    |
+| `bilibiliCover` | P8    | AI 生成封面文案并渲染 B站投稿封面 `bilibili-cover.png`（1920×1080）           |
 | `help`        | —      | 打印帮助                                                                         |
 
 示例：只调整了语速后，可从配音阶段重跑后续流程：`yarn cli video:daily --date 2026-12-17 --from audio`（等价于 `--from 5`）；只补维度可单独执行 `yarn cli video:daily -c dimensions --date 2026-12-27`（实际处理候选日期 2026-12-26）。
@@ -74,9 +76,9 @@
 
 1. 重置并开启 LLM token 统计。
 2. 统一 LLM 设置：`modelType`（pipeline 调用参数 > 配置 `video.modelType` > 默认 `flash`）与 `thinking` 写入 script / audio 两个服务，其内部所有 LLM 调用统一使用。
-3. 依次执行 8 个阶段：**维度打分（dimensions） → 取数 → 剧本改写 → 页面画面 → 配音 → 画面截图 → 封面 → 合成质检**；传 `--from` 时从指定阶段开始，跳过的阶段直接复用工作目录中已有产物（`raw.json`、`script.json`、`scene-html/*.html`、`audio/*.mp3` + `*.srt`、`frames/*.png`），缺少所需产物时直接报错并提示先执行对应阶段。
+3. 依次执行 10 个阶段：**维度打分（dimensions） → 取数 → 剧本改写 → 页面画面 → 配音 → 画面截图 → 封面 → 合成质检 → B站简介 → B站封面**；传 `--from` 时从指定阶段开始，跳过的阶段直接复用工作目录中已有产物（`raw.json`、`script.json`、`scene-html/*.html`、`audio/*.mp3` + `*.srt`、`frames/*.png`），缺少所需产物时直接报错并提示先执行对应阶段。
 4. 每个阶段失败自动**重试 1 次**（`withRetry`），再失败则整个流程失败退出。
-5. 成功后写 `meta.json`（date、videoPath、duration、sceneCount、sourceCount、ttsProvider、voice、elapsedMs、tokenUsage）。
+5. 成功后写 `meta.json`（date、videoPath、duration、sceneCount、sourceCount、ttsProvider、voice、elapsedMs、bilibiliPath、bilibiliCoverPath、tokenUsage）。
 6. 打印 token 用量汇总（调用次数、输入/输出/总 tokens、逐调用明细）。
 
 工作目录：`output/videos/{date}/`，自动创建。
@@ -257,7 +259,59 @@
 
 ---
 
-## 9. 产物目录
+## 9. B站发布物料（P7 `bilibili` / P8 `bilibiliCover`）
+
+合成质检之后执行，为当期成片生成可直接用于 B站投稿的信息文件（Markdown）与封面，减少上传时手动填写标题、简介、分区、标签与制作封面的成本。
+
+### 9.1 输入与提示词
+
+- 输入：`script.json`（日期、标题、全部场景的 heading/narration/bullets）与 `raw.json`（高分新闻摘要，单条截断 300 字；缺失时不影响生成）。
+- 逐场景读取 `audio/{id}.mp3` 真实时长（`probeDuration`）累加（含 `SCENE_PADDING_SECONDS` 停顿），换算为每个场景的起始时间码 `MM:SS` 写入输入；配音产物缺失时时间码降级为顺序示意，不报错。
+- 提示词 `VIDEO_BILIBILI_DESC_PROMPT`，要求输出 `{ title, desc, 分区, 二级分区, 标签 }` JSON；解析复用 `parseModelJson` 容错（剥代码块、修复裸换行/尾逗号）。
+
+### 9.2 输出格式与硬约束（代码归一化）
+
+产出为 **Markdown 文件 `bilibili.md`**（LLM 仍返回 JSON 解析，仅落盘格式为 Markdown），分节展示便于直接复制到投稿表单：
+
+```markdown
+# B站投稿信息（{date}）
+## 标题
+{title} 【Hacknews AI 日报 {date}】
+## 简介
+{desc}
+## 分区
+- 一级分区：{分区}
+- 二级分区：{二级分区}
+## 标签
+{标签，顿号分隔}
+```
+
+字段硬约束：
+
+| 字段       | 约束                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| `title`  | 主标题 ≤ 52 字（按码点截断），缺省回退剧本标题；落盘时统一拼接为「{title} 【Hacknews AI 日报 {date}】」，整体不超过 B站标题 80 字上限 |
+| `desc`   | ≤ 2000 字（按码点截断）；结构：开头看点 → 「本期内容」时间线清单（`MM:SS 标题——一句话看点`）→ 固定的数据来源与 AI 生成声明两行 |
+| `分区`   | 一级分区仅允许「科技」/「知识」，非法值回退「科技」                                          |
+| `二级分区` | 必须属于所选一级分区（科技：人工智能/科技资讯/编程技术/计算机技术；知识：科技科普/科学科普），非法值回退「科技资讯」 |
+| `标签`   | 最多 10 个、每个 ≤ 20 字（按码点截断）；自动拆分混入的分隔符（逗号/顿号等）、去重，不足 10 个时用固定流量词补齐 |
+
+- 产出写 `bilibili.md`，并在 `meta.json` 中记录 `bilibiliPath`。
+- **失败降级**：LLM 调用或解析失败时不阻塞主流程，回退规则生成（标题用剧本标题，简介由场景标题清单 + 固定声明拼接，分区/标签取默认值）。
+- 单独调试：`yarn cli video:daily -c bilibili --date <date>`（需已有 `script.json`）。
+
+### 9.3 P8 B站封面（`bilibiliCover`，`bilibili-cover.png`）
+
+- **文案生成**：提示词 `VIDEO_BILIBILI_COVER_PROMPT`，输入剧本标题与新闻场景清单（heading + narration），输出 `{ headline, subline, tags }` JSON，解析复用 `parseModelJson` 容错；LLM 失败回退规则生成（主标题取第一条新闻 heading，副标题「日期 · 今日 N 条精选」，标签留空隐藏）。
+- **文案硬约束**（代码按码点截断）：主标题 ≤ 24 字符（汉字 8~16 为宜）、副标题 ≤ 24 字符、标签 ≤ 4 个且每个 ≤ 12 字符（自动拆分隔符、去重）。
+- **渲染**：固定模板 `bilibili-cover.template.ts`（1920×1080，16:9），沿用 hn-newsprint 视觉（暖白纸底、HN 橙锚点、纯无衬线、无斜体）：顶部品牌栏 + 日期胶囊、橙色 kicker、超大主标题（按字长分档 150/120/100px，超版面时 `__fitStage` 整体等比缩小）、橙色分隔条、副标题、亮点标签胶囊、右下「今日 N 条精选」徽标、右下角 AI 水印字。
+- 产物：`bilibili-cover.png`（投稿用）与 `bilibili-cover.html`（调试用源文件）；`meta.json` 记录 `bilibiliCoverPath`。
+- 渲染失败按阶段级重试 1 次，仍失败则整体退出（文案失败不阻塞，渲染失败阻塞）。
+- 单独调试：`yarn cli video:daily -c bilibiliCover --date <date>`（需已有 `script.json`）。
+
+---
+
+## 10. 产物目录
 
 ```text
 output/videos/{date}/
@@ -276,14 +330,17 @@ output/videos/{date}/
 ├─ subtitles.srt             # 全局字幕
 ├─ subtitles.txt             # 全局字幕纯文本副本
 ├─ daily-report-{date}.mp4   # 成品
-└─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/ttsProvider/voice/elapsedMs/tokenUsage
+├─ bilibili.md               # P7 B站投稿信息（Markdown：标题/简介/分区/标签）
+├─ bilibili-cover.png        # P8 B站投稿封面（1920×1080）
+├─ bilibili-cover.html       # P8 封面 HTML 源文件（调试用）
+└─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/ttsProvider/voice/elapsedMs/bilibiliPath/bilibiliCoverPath/tokenUsage
 ```
 
 背景音乐素材位于 `assets/audio/news-bgm.mp3`：当前曲目为 Ahjay Stelino 的「Piano Reflections」（Mixkit 来源，Corporate Music，Reflective / Melancholic / Instrumental，3:19；Mixkit Stock Music Free License，允许在线视频/播客/社媒/广告等商用场景且免署名；不可用于电视广播、CD/DVD、游戏，也不可将其单独转售或重混为音乐发行）。替换时优先选时长 ≥ 成片时长、无人声、节奏平稳的曲目，并同步核对授权；不同曲目响度差异较大，换曲后需同步调整 `video.bgmVolume`。
 
 ---
 
-## 10. 配置项（`src/config/index.ts` → `video.*`）
+## 11. 配置项（`src/config/index.ts` → `video.*`）
 
 | 配置键                       | 环境变量                      | 默认值                     | 说明                                 |
 | ---------------------------- | ----------------------------- | -------------------------- | ------------------------------------ |
@@ -309,7 +366,7 @@ output/videos/{date}/
 
 ---
 
-## 11. 失败处理与降级策略汇总
+## 12. 失败处理与降级策略汇总
 
 | 环节                        | 失败处理                                                               |
 | --------------------------- | ---------------------------------------------------------------------- |
@@ -326,3 +383,6 @@ output/videos/{date}/
 | P5 缺产物                   | `compose` 报错并提示先执行 `-c frames` / `-c audio`              |
 | P6 时长 < 30s / 缺音频流    | 抛错，不产出成品                                                       |
 | P6 时长出 1.5~4 分钟区间    | 告警不失败                                                             |
+| P7 B站简介 LLM 失败         | 回退规则生成默认投稿信息，不阻塞主流程；分区/标签取默认值               |
+| P8 B站封面文案 LLM 失败     | 回退规则文案（首条新闻标题 + 默认副标题，标签隐藏），不阻塞主流程       |
+| P8 B站封面渲染失败          | 阶段级重试 1 次，再失败整体退出                                        |

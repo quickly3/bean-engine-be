@@ -15,6 +15,7 @@ import {
 } from './video.types';
 import { HACKNEWS_CATEGORY } from 'src/enum/enum';
 import moment from 'moment';
+import { parseModelJson } from './utils/json.util';
 
 const SCENE_TYPES: VideoSceneType[] = [
   'title',
@@ -158,7 +159,9 @@ export class VideoScriptService {
    * 读取交互选题保存的人工终选名单（昨日 selected = true 的记录），
    * 过滤为当前候选集内合法 id 并截断到上限；无终选记录时返回空数组
    */
-  private async getManualSelectedIds(items: VideoSourceItem[]): Promise<number[]> {
+  private async getManualSelectedIds(
+    items: VideoSourceItem[],
+  ): Promise<number[]> {
     const yesterday = moment().subtract(1, 'day').format('YYYY-MM-DD');
     try {
       const rows = await this.prisma.hackNewsVideoAnalysis.findMany({
@@ -171,7 +174,9 @@ export class VideoScriptService {
       });
       const validIds = new Set(items.map((item) => item.id));
       return [
-        ...new Set(rows.map((row) => row.hackNewsId).filter((id) => validIds.has(id))),
+        ...new Set(
+          rows.map((row) => row.hackNewsId).filter((id) => validIds.has(id)),
+        ),
       ].slice(0, MAX_SELECTED_NEWS);
     } catch (error) {
       this.logger.warn(
@@ -205,7 +210,7 @@ export class VideoScriptService {
         label: 'AI 筛选新闻',
       });
 
-      const parsed = this.parseModelJson<{ ids?: unknown[] }>(resp);
+      const parsed = parseModelJson<{ ids?: unknown[] }>(resp, this.logger);
       const validIds = new Set(items.map((item) => item.id));
       const ids = [
         ...new Set(
@@ -337,75 +342,6 @@ export class VideoScriptService {
       return text;
     }
     return Array.from(text).slice(0, max).join('');
-  }
-
-  /**
-   * 解析 LLM 返回的 JSON：剥掉 markdown 代码块、提取首尾大括号之间的内容；
-   * 解析失败时先修复常见格式问题（字符串内裸换行/制表符、尾逗号）再重试
-   */
-  private parseModelJson<T>(content: string): T {
-    const cleaned = content
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    const start = cleaned.indexOf('{');
-    const end = cleaned.lastIndexOf('}');
-    if (start === -1 || end === -1 || end <= start) {
-      throw new Error('LLM 返回内容中未找到 JSON 对象');
-    }
-    const jsonText = cleaned.slice(start, end + 1);
-    try {
-      return JSON.parse(jsonText) as T;
-    } catch {
-      this.logger.warn('LLM 返回的 JSON 存在格式问题，自动修复后重新解析');
-      return JSON.parse(this.repairJsonText(jsonText)) as T;
-    }
-  }
-
-  /**
-   * 逐字符修复 JSON 文本：只处理字符串字面量内部的裸控制字符与对象/数组末尾的逗号
-   */
-  private repairJsonText(text: string): string {
-    let out = '';
-    let inString = false;
-    let escaped = false;
-    for (const ch of text) {
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-          out += ch;
-          continue;
-        }
-        if (ch === '\\') {
-          escaped = true;
-          out += ch;
-          continue;
-        }
-        if (ch === '"') {
-          inString = false;
-          out += ch;
-          continue;
-        }
-        if (ch === '\n') {
-          out += '\\n';
-          continue;
-        }
-        if (ch === '\r') {
-          continue;
-        }
-        if (ch === '\t') {
-          out += '\\t';
-          continue;
-        }
-        out += ch;
-        continue;
-      }
-      if (ch === '"') {
-        inString = true;
-      }
-      out += ch;
-    }
-    return out.replace(/,\s*([}\]])/g, '$1');
   }
 
   /**
@@ -620,8 +556,9 @@ export class VideoScriptService {
     title?: unknown;
     scenes?: unknown[];
   } {
-    const parsed = this.parseModelJson<{ title?: unknown; scenes?: unknown[] }>(
+    const parsed = parseModelJson<{ title?: unknown; scenes?: unknown[] }>(
       content,
+      this.logger,
     );
     if (!parsed || !Array.isArray(parsed.scenes)) {
       throw new Error('LLM 返回 JSON 缺少 scenes 数组');
