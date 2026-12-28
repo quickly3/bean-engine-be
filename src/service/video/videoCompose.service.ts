@@ -203,8 +203,10 @@ export class VideoComposeService {
     const fadeIn = Math.min(BGM_FADE_IN_SECONDS, duration / 2);
     const fadeOut = Math.min(BGM_FADE_OUT_SECONDS, duration);
     const fadeOutStart = Math.max(0, duration - fadeOut);
+    const voiceVolume = this.resolveVoiceVolume();
     const filter = [
-      '[0:a]aformat=sample_rates=48000:channel_layouts=stereo,asplit=2[voice][sidechain]',
+      `[0:a]aformat=sample_rates=48000:channel_layouts=stereo,asplit=2[voiceRaw][sidechain]`,
+      `[voiceRaw]volume=${voiceVolume.toFixed(3)}[voice]`,
       `[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${duration.toFixed(
         3,
       )},asetpts=PTS-STARTPTS,volume=${bgmVolume.toFixed(
@@ -269,6 +271,15 @@ export class VideoComposeService {
     const volume = this.configService.get<number>('video.bgmVolume');
     if (typeof volume !== 'number' || !Number.isFinite(volume)) {
       return 0.11;
+    }
+    return Math.min(Math.max(volume, 0), 1);
+  }
+
+  /** 人声线性音量（video.voiceVolume，默认 0.75，让 BGM 相对更清晰） */
+  private resolveVoiceVolume(): number {
+    const volume = this.configService.get<number>('video.voiceVolume');
+    if (typeof volume !== 'number' || !Number.isFinite(volume)) {
+      return 1;
     }
     return Math.min(Math.max(volume, 0), 1);
   }

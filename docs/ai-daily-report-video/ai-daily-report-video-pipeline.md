@@ -246,7 +246,8 @@
 - `concat.txt` → ffmpeg concat（`-c copy`）→ `merged.mp4`。
 - 背景音乐：默认读取 `assets/audio/news-bgm.mp3`（可用 `VIDEO_BGM_PATH` 替换；文件缺失或 `VIDEO_BGM_VOLUME=0` 时自动跳过），循环铺满全片、裁到成片时长，音量 `video.bgmVolume`（默认 `0.17`），淡入 1.5s、淡出 3s。
 - BGM 柔化均衡：固定串联 `highpass=f=90,equalizer=f=3200:t=q:w=1.2:g=-3.5,treble=g=-2.5:f=6000`，切掉低频浑浊、压低抢口播的 3kHz 中高频与刺耳高频；节奏较密、音色偏亮的曲目也能保持不吵闹。
-- 人声侧链压低：`sidechaincompress=threshold=0.035:ratio=3.5:attack=20:release=650:makeup=1`，人声出现时自动压低 BGM（口播时比人声低约 19dB），适度延长的 release 避免句间停顿音乐回弹造成“一涌一涌”的抽吸感，保证口播清晰。
+- 人声音量：`video.voiceVolume`（默认 `0.75`，约 -2.5dB）在侧链检测之后、混音之前施加，只降低人声比例、不影响侧链压低 BGM 的强度，让 BGM 相对更清晰。
+- 人声侧链压低：`sidechaincompress=threshold=0.035:ratio=3.5:attack=20:release=650:makeup=1`，人声出现时自动压低 BGM（口播时比人声低约 16–17dB），适度延长的 release 避免句间停顿音乐回弹造成“一涌一涌”的抽吸感，保证口播清晰。
 - 统一响度：人声与 BGM `amix` 后执行 `loudnorm=I=-16:TP=-1.5:LRA=11`，视频流 copy，`+faststart`。
 - 成品：`daily-report-{date}.mp4`。
 
@@ -336,7 +337,7 @@ output/videos/{date}/
 └─ meta.json                 # date/videoPath/duration/sceneCount/sourceCount/ttsProvider/voice/elapsedMs/bilibiliPath/bilibiliCoverPath/tokenUsage
 ```
 
-背景音乐素材位于 `assets/audio/news-bgm.mp3`：当前曲目为 Ahjay Stelino 的「Piano Reflections」（Mixkit 来源，Corporate Music，Reflective / Melancholic / Instrumental，3:19；Mixkit Stock Music Free License，允许在线视频/播客/社媒/广告等商用场景且免署名；不可用于电视广播、CD/DVD、游戏，也不可将其单独转售或重混为音乐发行）。替换时优先选时长 ≥ 成片时长、无人声、节奏平稳的曲目，并同步核对授权；不同曲目响度差异较大，换曲后需同步调整 `video.bgmVolume`。
+背景音乐素材位于 `assets/audio/news-bgm.mp3`：当前曲目为 Ahjay Stelino 的「Summer's Here」（Mixkit 来源，Folk Pop，Carefree / Motivational / Acoustic Guitar，1:36，整体响度 -12.9 LUFS；Mixkit Stock Music Free License，允许在线视频/播客/社媒/广告等商用场景且免署名；不可用于电视广播、CD/DVD、游戏，也不可将其单独转售或重混为音乐发行）。该曲比原「Piano Reflections」（备份于 `assets/audio/news-bgm.piano-reflections.bak.mp3`）更活泼轻快，二者响度接近（-13.0 LUFS），`video.bgmVolume` 默认 `0.17` 无需调整；曲目短于成片时靠循环铺满。替换时优先选时长 ≥ 成片时长、无人声、节奏平稳的曲目，并同步核对授权；不同曲目响度差异较大，换曲后需同步调整 `video.bgmVolume`。
 
 ---
 
@@ -363,6 +364,7 @@ output/videos/{date}/
 | `video.frameTheme`         | `VIDEO_FRAME_THEME`         | `hn-newsprint`           | 场景页面主题包                       |
 | `video.bgmPath`            | `VIDEO_BGM_PATH`            | `assets/audio/news-bgm.mp3` | 背景音乐文件路径（相对项目根目录）  |
 | `video.bgmVolume`          | `VIDEO_BGM_VOLUME`          | `0.17`                   | 背景音乐线性音量（`0` 关闭 BGM）     |
+| `video.voiceVolume`        | `VIDEO_VOICE_VOLUME`        | `0.75`                   | 人声线性音量（混音前施加，`1` 为原始响度） |
 
 ---
 
