@@ -141,7 +141,7 @@ export class WbgService {
           const ids = recs.map((record) => record.id);
           const titles = recs.map((record) => record.value);
 
-          let titles_cn = '';
+          let titles_cn: any = '';
           try {
             titles_cn = await this.hackerNewsService.gptTrans(titles);
           } catch (error) {

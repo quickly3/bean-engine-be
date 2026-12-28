@@ -217,19 +217,11 @@ export class HackerNewsService {
         const ids = recs.map((record) => record.id);
         const titles = recs.map((record) => record.title);
 
-        let titles_cn = '';
+        let titles_cn: any = '';
         try {
           titles_cn = await this.gptTrans(titles);
         } catch (error) {
           console.error('Error translating records:', error);
-          await this.prisma.hackNews.updateMany({
-            where: {
-              id: { in: ids },
-            },
-            data: {
-              state: recordStatus.TRANSLATED,
-            },
-          });
           return ids.map((id) => ({
             id,
             title_cn: null,
@@ -300,7 +292,7 @@ export class HackerNewsService {
         const ids = recs.map((record) => record.id);
         const titles_cn = recs.map((record) => record.title_cn);
 
-        let cates = '';
+        let cates: any = '';
         try {
           cates = await this.aiCate(titles_cn);
         } catch (error) {
@@ -484,6 +476,57 @@ export class HackerNewsService {
     return messageContent;
   }
 
+  private sleep(ms: number) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * 调用 LLM 并解析为 JSON 数组：
+   * 自动剥离 markdown 代码块包裹、修复裸换行/尾逗号，校验返回数量与结构，失败自动重试
+   */
+  private async callLLMJsonArray(
+    prompt: string,
+    expectedCount: number,
+    validate?: (arr: any[]) => boolean,
+    maxRetries = 3,
+  ) {
+    let lastError: Error = null;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const respContent = await this.callLLM(prompt);
+        if (!respContent || !respContent.trim()) {
+          throw new Error('LLM 返回为空');
+        }
+        const cleaned = respContent
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```\s*$/, '')
+          .trim();
+        const parsed = JSON.parse(this.repairJsonText(cleaned));
+        if (!Array.isArray(parsed)) {
+          throw new Error(`返回的不是数组：${typeof parsed}`);
+        }
+        if (parsed.length !== expectedCount) {
+          throw new Error(
+            `返回条数不符：期望 ${expectedCount}，实际 ${parsed.length}`,
+          );
+        }
+        if (validate && !validate(parsed)) {
+          throw new Error('返回结果结构校验未通过');
+        }
+        return parsed;
+      } catch (error) {
+        lastError = error;
+        console.warn(
+          `LLM JSON 解析失败（第 ${attempt}/${maxRetries} 次）：${error.message}`,
+        );
+        if (attempt < maxRetries) {
+          await this.sleep(1000 * attempt);
+        }
+      }
+    }
+    throw lastError;
+  }
+
   async gptTrans(titles) {
     console.log(
       moment().format('YYYY-MM-DD HH:mm:ss'),
@@ -491,9 +534,7 @@ export class HackerNewsService {
     );
     const titles_string = JSON.stringify(titles);
     const prompt = `${TRANSLATE_TITLES_PROMPT}\n${titles_string}`;
-    const respContent = await this.callLLM(prompt);
-    const titles_cn = JSON.parse(respContent);
-    return titles_cn;
+    return this.callLLMJsonArray(prompt, titles.length);
   }
 
   async aiCate(titles) {
@@ -503,9 +544,14 @@ export class HackerNewsService {
     );
     const titles_string = JSON.stringify(titles);
     const prompt = `${CAT_TITLES_PROMPT}\n${titles_string}`;
-    const respContent = await this.callLLM(prompt);
-    const titles_cn = JSON.parse(respContent);
-    return titles_cn;
+    return this.callLLMJsonArray(prompt, titles.length, (arr) =>
+      arr.every(
+        (item) =>
+          Array.isArray(item) &&
+          typeof item[0] === 'number' &&
+          typeof item[1] === 'string',
+      ),
+    );
   }
 
   /**
@@ -588,26 +634,25 @@ export class HackerNewsService {
     );
 
     // AI 应用类新闻：摘要与选题六维打分合并进同一次 LLM 调用，省掉后续单独的批量打分请求
-    const withSelection =
-      record.category === HACKNEWS_CATEGORY.AI_APPLICATION;
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+    const withSelection = record.category === HACKNEWS_CATEGORY.AI_APPLICATION;
     let summaryCn = '';
     let selectionSaved: { created: boolean; reason: string } | null = null;
 
     if (withSelection) {
       const prompt = `${SUMMARIZE_CONTENT_WITH_SELECTION_PROMPT}\n\n标题：${record.title ?? ''}\n\n正文：\n${sourceText.slice(0, 30000)}`;
-      const parsed = this.parseSummaryWithSelection(
-        await this.callLLM(prompt),
-      );
+      const parsed = this.parseSummaryWithSelection(await this.callLLM(prompt));
       summaryCn = parsed.summaryCn;
 
-      selectionSaved = await this.videoSelectionService.saveSelectionFromSummary({
-        hackNewsId: id,
-        createdAt: record.createdAt,
-        totalScore: parsed.selection?.totalScore,
-        dimensions: parsed.selection?.dimensions,
-        reason: parsed.selection?.reason,
-        hook: parsed.selection?.hook,
-      });
+      selectionSaved =
+        await this.videoSelectionService.saveSelectionFromSummary({
+          hackNewsId: id,
+          createdAt: record.createdAt,
+          totalScore: parsed.selection?.totalScore,
+          dimensions: parsed.selection?.dimensions,
+          reason: parsed.selection?.reason,
+          hook: parsed.selection?.hook,
+        });
     } else {
       const prompt = `${SUMMARIZE_CONTENT_PROMPT}\n\n标题：${record.title ?? ''}\n\n正文：\n${sourceText.slice(0, 30000)}`;
       summaryCn = await this.callLLM(prompt);
@@ -724,7 +769,9 @@ export class HackerNewsService {
     if (selIdx !== -1) {
       const braceStart = jsonText.indexOf('{', selIdx);
       const objText =
-        braceStart !== -1 ? this.extractBalancedObject(jsonText, braceStart) : null;
+        braceStart !== -1
+          ? this.extractBalancedObject(jsonText, braceStart)
+          : null;
       if (objText) {
         let sel: unknown;
         try {
@@ -812,12 +859,14 @@ export class HackerNewsService {
     return null;
   }
 
-  private normalizeSelection(raw: unknown): {
-    totalScore?: number;
-    dimensions?: unknown;
-    reason?: string;
-    hook?: string;
-  } | undefined {
+  private normalizeSelection(raw: unknown):
+    | {
+        totalScore?: number;
+        dimensions?: unknown;
+        reason?: string;
+        hook?: string;
+      }
+    | undefined {
     if (!raw || typeof raw !== 'object') {
       return undefined;
     }
@@ -1665,5 +1714,44 @@ export class HackerNewsService {
     }
 
     console.log(`\n========== 精炼完成，结果已写入 ${outputDir} ==========`);
+  }
+
+  async crawlInitHacknews() {
+    const ids = await this.getNewStories2();
+    await this.initHacknews(ids);
+  }
+
+  async initHacknews(ids: any[]) {
+    await this.transRecords(ids);
+    await this.cateRecords(ids);
+  }
+
+  async initLastHacknews() {
+    // 从 db 里面获取刚才那一个小时抓取的 hacknews 的 ids
+    const oneHourAgo = moment().subtract(1, 'hour').toDate();
+    const records = await this.prisma.hackNews.findMany({
+      where: {
+        createdAt: {
+          gte: oneHourAgo,
+        },
+      },
+      select: { id: true },
+      orderBy: {
+        id: 'desc',
+      },
+    });
+    const ids = records.map((r) => r.id);
+    console.log(`最近一小时抓取的记录数：${ids.length}`);
+    await this.prisma.hackNews.updateMany({
+      where: {
+        id: {
+          in: ids,
+        },
+      },
+      data: {
+        state: recordStatus.PENDING,
+      },
+    });
+    await this.initHacknews(ids);
   }
 }
