@@ -5,13 +5,13 @@
 
 ## 1. 背景与问题
 
-现有 `video:daily` 流程中，P1.5 选材过滤（`VIDEO_NEWS_FILTER_PROMPT`）是一次性的：
+早期 `video:daily` 流程中，P1.5 选材过滤依赖一次性的 LLM 现场判断（已移除的 `VIDEO_NEWS_FILTER_PROMPT`）：
 
 - LLM 只依据 title + summary 一次性返回 id 数组，结果不持久化；
 - 没有人工参与环节，选题质量完全依赖模型单次判断；
 - 「观众吸引力」没有显式、可复查的评分标准。
 
-新流程目标：**AI 结合中文摘要逐条打吸引力分并给出理由 → 人工在前端查看分析、交互终选 → 流水线优先使用人工终选名单**。
+新流程目标：**AI 结合中文摘要逐条打吸引力分并给出理由 → 人工在前端查看分析、交互终选 → 流水线优先使用人工终选名单；无终选名单时按 P0 维度总分 totalScore 自动筛选，不再调用 LLM**。
 
 ## 2. 整体流程
 
@@ -32,9 +32,9 @@
 
 阶段 3  视频流水线对接
   P0 dimensions：按视频日期前一天补全候选新闻缺失的 dimensions（已有完整维度跳过，不重复生成）
-  P1.5 filterNewsIds 优先读取当天 selected = true 的名单：
-    - 有终选名单 → 直接使用，跳过 AI 自动筛选
-    - 无终选名单 → 回退现有 AI 自动筛选（不影响已上线流程）
+  P1.5 filterByTotalScore 优先读取当天 selected = true 的名单：
+    - 有终选名单 → 直接使用，跳过维度分自动筛选
+    - 无终选名单 → 按 P0 维度总分 totalScore 自动筛选（≥ 70 分、降序、上限 15 条，纯数据库查询不调 LLM）
 ```
 
 ## 3. 数据模型（新增）
@@ -73,7 +73,7 @@ model HackNewsVideoAnalysis {
 }
 ```
 
-各维度 0~100。评分画像对齐现有 `VIDEO_NEWS_FILTER_PROMPT` 的观众定义：18~35 岁、关注 AI 与科技圈、喜欢动手尝鲜的开发者和极客；日报观众以中文用户为主，`chinaRelevance` 衡量内容对中国读者的相关程度。
+各维度 0~100。评分画像对齐早期 LLM 现场筛选（已移除的 `VIDEO_NEWS_FILTER_PROMPT`）的观众定义：18~35 岁、关注 AI 与科技圈、喜欢动手尝鲜的开发者和极客；日报观众以中文用户为主，`chinaRelevance` 衡量内容对中国读者的相关程度。
 
 ## 4. 后端服务与 API
 
@@ -119,10 +119,10 @@ model HackNewsVideoAnalysis {
 1. **P0 维度打分（dimensions）**：`video:daily` 默认全流程第一步调用 `HackNewsVideoSelectionService.analyzeCandidates(reportDate)`，其中 `reportDate = 视频日期 - 1 天`，为候选新闻补齐缺失的 dimensions；已有完整 dimensions 的条目跳过，不重复生成，也不覆盖已有人工终选。由于 AI 应用类新闻的摘要阶段已合并打分，本阶段通常只作为兜底，处理摘要早于合并功能上线或合并打分解析失败的条目。该阶段失败条目只记录日志并留待下次补齐，不阻塞后续视频生成。
    - 合并打分容错：模型输出的 JSON 先尝试直接解析，失败后做字符串内裸控制字符/尾逗号修复再解析；仍失败时按字段抢救出 `summary_cn` 与 `selection` 子对象，摘要照常落库、打分缺失部分由 P0 兜底。
 2. 也可单独执行 CLI 补齐：`yarn cli video:daily -c dimensions --date 2026-12-27`（`--date` 沿用视频日期口径，实际处理候选日期 2026-12-26；缺省为当天 → 昨天）。
-3. **P1.5 筛选**：`videoScript.service.ts` 的 `filterNewsIds` 逻辑调整为：
+3. **P1.5 筛选**：`videoScript.service.ts` 的 `filterByTotalScore` 逻辑：
    - 查询 `hack_news_video_analysis` 中 `reportDate = 昨日 && selected = true` 的记录；
-   - 存在且 ≥ 3 条 → 直接作为筛选结果（跳过 LLM 自动筛选，P1.5 完成）；
-   - 不存在或 < 3 条 → 走现有 `VIDEO_NEWS_FILTER_PROMPT` 自动筛选（兜底行为不变）。
+   - 存在且 ≥ 3 条 → 直接作为筛选结果（跳过自动筛选，P1.5 完成）；
+   - 不存在或 < 3 条 → 查询同表昨日全部记录的 `totalScore`，保留 ≥ 70 分（`MIN_TOTAL_SCORE = 70`）的条目并按总分降序、上限 15 条（纯数据库查询，不调用 LLM）；数据库查询失败取前 15 条全量，筛选结果 < 3 条回退全量。
 
 同步要求：修改行为时按 `ai-daily-report-video-pipeline.md` 的文档维护规则，两份文档同一次提交内更新。
 

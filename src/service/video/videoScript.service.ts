@@ -5,7 +5,6 @@ import * as path from 'path';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DeepSeekService } from 'src/service/ai/deepseek.service';
 import { VIDEO_SCRIPT_PROMPT } from 'src/prompts/video-script.prompt';
-import { VIDEO_NEWS_FILTER_PROMPT } from 'src/prompts/video-news-filter.prompt';
 import {
   VideoScene,
   VideoSceneType,
@@ -40,6 +39,9 @@ const SUMMARY_INPUT_MAX_LENGTH = 2400;
 
 /** 单期视频最多入选的新闻条数：每条新闻一个场景，场景总数可控 */
 const MAX_SELECTED_NEWS = 15;
+
+/** P1.5 自动筛选的维度总分门槛：totalScore 达标才入选（六维加权 0~100 分） */
+const MIN_TOTAL_SCORE = 70;
 
 // 结构化摘要"内容概述"段的最短可用长度，低于此值回退为整体截断
 const SUMMARY_OVERVIEW_MIN_LENGTH = 200;
@@ -134,14 +136,14 @@ export class VideoScriptService {
           `人工终选名单仅 ${manualIds.length} 条（不足 3 条），回退 AI 自动筛选`,
         );
       }
-      filteredIds = await this.filterNewsIds(items);
+      filteredIds = await this.filterByTotalScore(items);
     }
     let finalItems = filteredIds
       ? items.filter((item) => filteredIds.includes(item.id))
       : items;
     if (finalItems.length < 3) {
       this.logger.warn(
-        `AI 筛选后仅剩 ${finalItems.length} 条，回退为全量 ${items.length} 条`,
+        `维度分筛选后仅剩 ${finalItems.length} 条，回退为全量 ${items.length} 条`,
       );
       finalItems = items;
     }
@@ -189,46 +191,42 @@ export class VideoScriptService {
   }
 
   /**
-   * P1.5：调用 LLM 筛选适合口播讲解的新闻，返回符合条件的新闻 id
+   * P1.5：按 P0 维度打分的 totalScore 降序自动筛选。
+   * totalScore 为六维加权（0~100），其打分口径已隐含"是否适合口播"，
+   * 低于 50 分即讨论帖/论文/小版本迭代等内容，因此无需再调用 LLM 判断；
+   * 无分析记录或 totalScore 为 0（默认值）的条目视为未打分，直接排除
    */
-  private async filterNewsIds(items: VideoSourceItem[]): Promise<number[]> {
-    const payload = items.map((item) => ({
-      id: item.id,
-      title: item.titleCn || item.title,
-      summary: this.trimSummary(item.summaryCn),
-      domain: item.domain,
-      score: item.score,
-    }));
-
-    this.logger.log(`开始 AI 筛选新闻：共 ${items.length} 条...`);
+  private async filterByTotalScore(
+    items: VideoSourceItem[],
+  ): Promise<number[]> {
+    const yesterday = moment().subtract(1, 'day').format('YYYY-MM-DD');
+    const scoreMap = new Map<number, number>();
     try {
-      const resp = await this.deepSeekService.chatWithSystem({
-        system: '你是严谨的科技视频选题编辑，只输出合法 JSON。',
-        message: `${VIDEO_NEWS_FILTER_PROMPT}${JSON.stringify(payload)}`,
-        type: this.modelType,
-        thinking: this.thinking ? { type: 'enabled' } : undefined,
-        label: 'AI 筛选新闻',
+      const rows = await this.prisma.hackNewsVideoAnalysis.findMany({
+        where: { reportDate: new Date(`${yesterday}T00:00:00.000Z`) },
+        select: { hackNewsId: true, totalScore: true },
       });
-
-      const parsed = parseModelJson<{ ids?: unknown[] }>(resp, this.logger);
-      const validIds = new Set(items.map((item) => item.id));
-      const ids = [
-        ...new Set(
-          (parsed.ids || [])
-            .map((id) => Number(id))
-            .filter((id) => Number.isInteger(id) && validIds.has(id)),
-        ),
-      ].slice(0, MAX_SELECTED_NEWS);
-      this.logger.log(`AI 筛选完成：保留 ${ids.length}/${items.length} 条`);
-      return ids;
+      for (const row of rows) {
+        scoreMap.set(row.hackNewsId, row.totalScore);
+      }
     } catch (error) {
       this.logger.warn(
-        `AI 筛选失败，跳过过滤使用全量数据: ${
+        `读取维度打分失败，回退全量前 ${MAX_SELECTED_NEWS} 条: ${
           error instanceof Error ? error.message : 'unknown error'
         }`,
       );
       return items.slice(0, MAX_SELECTED_NEWS).map((item) => item.id);
     }
+
+    const ids = items
+      .filter((item) => (scoreMap.get(item.id) ?? 0) >= MIN_TOTAL_SCORE)
+      .sort((a, b) => (scoreMap.get(b.id) ?? 0) - (scoreMap.get(a.id) ?? 0))
+      .slice(0, MAX_SELECTED_NEWS)
+      .map((item) => item.id);
+    this.logger.log(
+      `维度分筛选完成：${items.length} 条中保留 ${ids.length} 条（totalScore ≥ ${MIN_TOTAL_SCORE}）`,
+    );
+    return ids;
   }
 
   /**

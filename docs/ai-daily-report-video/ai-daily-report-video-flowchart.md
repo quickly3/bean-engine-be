@@ -27,7 +27,7 @@ flowchart TD
     subgraph PICK["交互选题（前端）"]
         C1["选题页面<br/>候选按总分排序、可展开摘要"] --> C2{"人工是否终选？"}
         C2 -- "是" --> C3["POST 保存终选<br/>selected = true（上限 15 条）"]
-        C2 -- "否" --> C4["无终选名单<br/>进入流水线后走 AI 自动筛选"]
+        C2 -- "否" --> C4["无终选名单<br/>进入流水线后走维度分自动筛选"]
     end
 
     UP --> SUM --> PICK --> PIPE
@@ -35,7 +35,7 @@ flowchart TD
     subgraph PIPE["视频流水线 video:daily（P0~P6，共 8 阶段）"]
         direction TB
         P0["阶段 1 · P0 维度打分<br/>analyzeCandidates：补齐缺失 dimensions"] --> P1["阶段 2 · P1 取数<br/>昨日 AI 应用类摘要 → raw.json"]
-        P1 --> P15["P1.5 筛选<br/>人工终选优先，否则 AI 自动筛选"]
+        P1 --> P15["P1.5 筛选<br/>人工终选优先，否则维度分自动筛选"]
         P15 --> P2["阶段 3 · P2 剧本改写<br/>buildScript → script.json"]
         P2 --> PA["阶段 4 · 页面画面<br/>AI 生成各场景 HTML"]
         PA --> P3["阶段 5 · P3 配音与字幕<br/>kokoro / edge_tts → audio/*.mp3 + *.srt"]
@@ -69,9 +69,9 @@ flowchart TD
 
     subgraph P15["P1.5 筛选"]
         E1{"终选名单 ≥ 3 条？"}
-        E1 -- "是" --> E2["直接使用人工终选<br/>跳过 AI 筛选"]
-        E1 -- "否" --> E3["VIDEO_NEWS_FILTER_PROMPT 自动筛选<br/>≥7 分保留，上限 15 条"]
-        E3 -- "LLM 失败 / 结果 < 3 条" --> E4["回退全量前 15 条"]
+        E1 -- "是" --> E2["直接使用人工终选<br/>跳过维度分筛选"]
+        E1 -- "否" --> E3["filterByTotalScore 自动筛选<br/>totalScore ≥ 70 按总分降序，上限 15 条"]
+        E3 -- "查询失败 / 结果 < 3 条" --> E4["回退全量前 15 条"]
     end
     P15 --> P2
 
@@ -126,7 +126,7 @@ flowchart TD
 | ---- | ------ | ---- | -------- |
 | 1 P0 维度打分 | `dimensions` | `hack_news_video_analysis` 记录 | 已有六维跳过；失败留待补齐，不阻塞 |
 | 2 P1 取数 | `fetch` | `raw.json` | 少于 3 条直接抛错 |
-| — P1.5 筛选 | （随取数） | id 数组 | 人工终选优先；AI 失败回退全量前 15 条 |
+| — P1.5 筛选 | （随取数） | id 数组 | 人工终选优先；维度分筛选失败回退全量前 15 条 |
 | 3 P2 剧本 | `script` | `script.json` | 最多 4 次校验重试；JSON 损坏自动修复 |
 | 4 页面画面 | `art` | `scene-html/*.html` | frames 阶段自动复用已有 HTML |
 | 5 P3 配音字幕 | `audio` | `audio/*.mp3` + `*.srt` | 3+3 次重试与备选音色；字幕回退规则切分 |

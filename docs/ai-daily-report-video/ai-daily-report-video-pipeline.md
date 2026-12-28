@@ -92,11 +92,11 @@
 - 已有分析记录但缺 dimensions 时只补齐 `dimensions`，不覆盖原有 `totalScore`、`reason`、`hook` 与人工终选状态 `selected`；无分析记录时创建完整分析记录。
 - 模型未返回有效 dimensions 或批次调用失败计入 `failed`，保留待下次运行补齐，不阻塞后续视频生成；数据库/查询异常按阶段级重试处理。
 - 维度打分复用选题打分逻辑，固定使用 `flash` + thinking 关闭（与 `ai-daily-report-video-selection.md` 一致），不受流程级 `modelType` / `thinking` 参数影响。
-- 本步骤不改变 P1.5 筛选规则（人工终选优先，否则 AI 自动筛选）。
+- 本步骤产出是 P1.5 筛选的分数来源（人工终选优先，否则按 totalScore 自动筛选）。
 
 ---
 
-## 4. P1 取数（含 P1.5 AI 筛选）
+## 4. P1 取数（含 P1.5 维度分筛选）
 
 ### 4.1 数据来源（`fetchSourceRaw`）
 
@@ -110,12 +110,13 @@
 - 按 score 倒序取前 3 为 `top`。
 - 产出写 `raw.json`（`{ date, total, items, top }`）。
 
-### 4.3 筛选（P1.5，`filterNewsIds` 与人工终选优先）
+### 4.3 筛选（P1.5，`filterByTotalScore` 与人工终选优先）
 
-- **人工终选优先**：先查询 `hack_news_video_analysis` 表中 `reportDate = 昨日 && selected = true` 的记录（交互选题流程保存，见 `ai-daily-report-video-selection.md`）；命中且合法 id ≥ 3 条 → 直接作为筛选结果，**跳过 AI 自动筛选**。
-- 无终选记录或终选 < 3 条 → 回退 `VIDEO_NEWS_FILTER_PROMPT` 自动筛选：面向 18~35 岁开发者/AI 爱好者，只保留 7 分及以上的新闻，剔除讨论帖/论文/小版本迭代等，**最多保留 15 条**（代码 `MAX_SELECTED_NEWS = 15`）。
-- 返回 id 数组；代码过滤为合法 id 并截断到 15。
-- 失败兜底：LLM 调用失败 → 取前 15 条全量；筛选结果 < 3 条 → 回退全量。
+- **人工终选优先**：先查询 `hack_news_video_analysis` 表中 `reportDate = 昨日 && selected = true` 的记录（交互选题流程保存，见 `ai-daily-report-video-selection.md`）；命中且合法 id ≥ 3 条 → 直接作为筛选结果，**跳过自动筛选**。
+- 无终选记录或终选 < 3 条 → 回退 **P0 维度分自动筛选**（代码 `filterByTotalScore`，纯数据库查询，不调用 LLM）：查询 `hack_news_video_analysis` 表昨日全部记录的 `totalScore`（六维加权 0~100 分），保留 `totalScore ≥ 70`（代码 `MIN_TOTAL_SCORE = 70`）的条目并按总分**降序**排序，**最多保留 15 条**（代码 `MAX_SELECTED_NEWS = 15`）。
+- 无分析记录或 `totalScore` 为 0（默认值）的条目视为未打分，直接排除；`totalScore` 打分口径已隐含"是否适合口播"（低于 50 分即讨论帖/论文/小版本迭代等内容），无需再调用 LLM 判断。
+- 返回 id 数组，后续按 id 过滤候选集。
+- 失败兜底：数据库查询失败 → 取前 15 条全量；筛选结果 < 3 条 → 回退全量。
 
 ---
 
@@ -375,7 +376,7 @@ output/videos/{date}/
 | 阶段级（P0~P6）             | 重试 1 次，再失败整体退出                                              |
 | P0 维度打分（dimensions）   | 已有完整 dimensions 跳过；LLM 批次失败/无效结果计入 failed 并保留待补齐，不阻塞主流程；数据库/查询异常重试 |
 | P1 取数 < 3 条              | 直接抛错                                                               |
-| P1.5 AI 筛选失败            | 取前 15 条全量；筛选后 < 3 条回退全量                                  |
+| P1.5 维度分筛选：数据库查询失败 | 取前 15 条全量；筛选后 < 3 条回退全量                                  |
 | P2 剧本                     | 最多 4 次，带违规反馈重试；仍违规采用最后一次并告警；JSON 损坏自动修复 |
 | P2 摘要超长                 | 概述段提取 → 码点安全截断                                             |
 | P3 TTS                      | 3 次退避重试 → 备选音色再 3 次；Kokoro 模型目录缺失直接报错             |
