@@ -5,7 +5,6 @@ import * as path from 'path';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DeepSeekService } from 'src/service/ai/deepseek.service';
 import { VIDEO_SCRIPT_PROMPT } from 'src/prompts/video-script.prompt';
-import { VIDEO_NEWS_FILTER_PROMPT } from 'src/prompts/video-news-filter.prompt';
 import {
   VideoScene,
   VideoSceneType,
@@ -15,6 +14,7 @@ import {
 } from './video.types';
 import { HACKNEWS_CATEGORY } from 'src/enum/enum';
 import moment from 'moment';
+import { parseModelJson } from './utils/json.util';
 
 const SCENE_TYPES: VideoSceneType[] = [
   'title',
@@ -39,6 +39,9 @@ const SUMMARY_INPUT_MAX_LENGTH = 2400;
 
 /** 单期视频最多入选的新闻条数：每条新闻一个场景，场景总数可控 */
 const MAX_SELECTED_NEWS = 15;
+
+/** P1.5 自动筛选的维度总分门槛：totalScore 达标才入选（六维加权 0~100 分） */
+const MIN_TOTAL_SCORE = 70;
 
 // 结构化摘要"内容概述"段的最短可用长度，低于此值回退为整体截断
 const SUMMARY_OVERVIEW_MIN_LENGTH = 200;
@@ -119,14 +122,28 @@ export class VideoScriptService {
       );
     }
 
-    // AI 筛选：只保留适合口播讲解的新闻，失败或结果过少时回退为全量
-    const filteredIds = await this.filterNewsIds(items);
+    // 筛选：优先使用人工终选名单（交互选题保存的结果），无终选时走 AI 自动筛选
+    const manualIds = await this.getManualSelectedIds(items);
+    let filteredIds: number[];
+    if (manualIds.length >= 3) {
+      this.logger.log(
+        `使用人工终选名单：${manualIds.length} 条，跳过 AI 自动筛选`,
+      );
+      filteredIds = manualIds;
+    } else {
+      if (manualIds.length > 0) {
+        this.logger.warn(
+          `人工终选名单仅 ${manualIds.length} 条（不足 3 条），回退 AI 自动筛选`,
+        );
+      }
+      filteredIds = await this.filterByTotalScore(items);
+    }
     let finalItems = filteredIds
       ? items.filter((item) => filteredIds.includes(item.id))
       : items;
     if (finalItems.length < 3) {
       this.logger.warn(
-        `AI 筛选后仅剩 ${finalItems.length} 条，回退为全量 ${items.length} 条`,
+        `维度分筛选后仅剩 ${finalItems.length} 条，回退为全量 ${items.length} 条`,
       );
       finalItems = items;
     }
@@ -141,46 +158,75 @@ export class VideoScriptService {
   }
 
   /**
-   * P1.5：调用 LLM 筛选适合口播讲解的新闻，返回符合条件的新闻 id
+   * 读取交互选题保存的人工终选名单（昨日 selected = true 的记录），
+   * 过滤为当前候选集内合法 id 并截断到上限；无终选记录时返回空数组
    */
-  private async filterNewsIds(items: VideoSourceItem[]): Promise<number[]> {
-    const payload = items.map((item) => ({
-      id: item.id,
-      title: item.titleCn || item.title,
-      summary: this.trimSummary(item.summaryCn),
-      domain: item.domain,
-      score: item.score,
-    }));
-
-    this.logger.log(`开始 AI 筛选新闻：共 ${items.length} 条...`);
+  private async getManualSelectedIds(
+    items: VideoSourceItem[],
+  ): Promise<number[]> {
+    const yesterday = moment().subtract(1, 'day').format('YYYY-MM-DD');
     try {
-      const resp = await this.deepSeekService.chatWithSystem({
-        system: '你是严谨的科技视频选题编辑，只输出合法 JSON。',
-        message: `${VIDEO_NEWS_FILTER_PROMPT}${JSON.stringify(payload)}`,
-        type: this.modelType,
-        thinking: this.thinking ? { type: 'enabled' } : undefined,
-        label: 'AI 筛选新闻',
+      const rows = await this.prisma.hackNewsVideoAnalysis.findMany({
+        where: {
+          reportDate: new Date(`${yesterday}T00:00:00.000Z`),
+          selected: true,
+        },
+        select: { hackNewsId: true },
+        orderBy: { totalScore: 'desc' },
       });
-
-      const parsed = this.parseModelJson<{ ids?: unknown[] }>(resp);
       const validIds = new Set(items.map((item) => item.id));
-      const ids = [
+      return [
         ...new Set(
-          (parsed.ids || [])
-            .map((id) => Number(id))
-            .filter((id) => Number.isInteger(id) && validIds.has(id)),
+          rows.map((row) => row.hackNewsId).filter((id) => validIds.has(id)),
         ),
       ].slice(0, MAX_SELECTED_NEWS);
-      this.logger.log(`AI 筛选完成：保留 ${ids.length}/${items.length} 条`);
-      return ids;
     } catch (error) {
       this.logger.warn(
-        `AI 筛选失败，跳过过滤使用全量数据: ${
+        `读取人工终选名单失败，回退 AI 自动筛选: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+      return [];
+    }
+  }
+
+  /**
+   * P1.5：按 P0 维度打分的 totalScore 降序自动筛选。
+   * totalScore 为六维加权（0~100），其打分口径已隐含"是否适合口播"，
+   * 低于 50 分即讨论帖/论文/小版本迭代等内容，因此无需再调用 LLM 判断；
+   * 无分析记录或 totalScore 为 0（默认值）的条目视为未打分，直接排除
+   */
+  private async filterByTotalScore(
+    items: VideoSourceItem[],
+  ): Promise<number[]> {
+    const yesterday = moment().subtract(1, 'day').format('YYYY-MM-DD');
+    const scoreMap = new Map<number, number>();
+    try {
+      const rows = await this.prisma.hackNewsVideoAnalysis.findMany({
+        where: { reportDate: new Date(`${yesterday}T00:00:00.000Z`) },
+        select: { hackNewsId: true, totalScore: true },
+      });
+      for (const row of rows) {
+        scoreMap.set(row.hackNewsId, row.totalScore);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取维度打分失败，回退全量前 ${MAX_SELECTED_NEWS} 条: ${
           error instanceof Error ? error.message : 'unknown error'
         }`,
       );
       return items.slice(0, MAX_SELECTED_NEWS).map((item) => item.id);
     }
+
+    const ids = items
+      .filter((item) => (scoreMap.get(item.id) ?? 0) >= MIN_TOTAL_SCORE)
+      .sort((a, b) => (scoreMap.get(b.id) ?? 0) - (scoreMap.get(a.id) ?? 0))
+      .slice(0, MAX_SELECTED_NEWS)
+      .map((item) => item.id);
+    this.logger.log(
+      `维度分筛选完成：${items.length} 条中保留 ${ids.length} 条（totalScore ≥ ${MIN_TOTAL_SCORE}）`,
+    );
+    return ids;
   }
 
   /**
@@ -294,75 +340,6 @@ export class VideoScriptService {
       return text;
     }
     return Array.from(text).slice(0, max).join('');
-  }
-
-  /**
-   * 解析 LLM 返回的 JSON：剥掉 markdown 代码块、提取首尾大括号之间的内容；
-   * 解析失败时先修复常见格式问题（字符串内裸换行/制表符、尾逗号）再重试
-   */
-  private parseModelJson<T>(content: string): T {
-    const cleaned = content
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    const start = cleaned.indexOf('{');
-    const end = cleaned.lastIndexOf('}');
-    if (start === -1 || end === -1 || end <= start) {
-      throw new Error('LLM 返回内容中未找到 JSON 对象');
-    }
-    const jsonText = cleaned.slice(start, end + 1);
-    try {
-      return JSON.parse(jsonText) as T;
-    } catch {
-      this.logger.warn('LLM 返回的 JSON 存在格式问题，自动修复后重新解析');
-      return JSON.parse(this.repairJsonText(jsonText)) as T;
-    }
-  }
-
-  /**
-   * 逐字符修复 JSON 文本：只处理字符串字面量内部的裸控制字符与对象/数组末尾的逗号
-   */
-  private repairJsonText(text: string): string {
-    let out = '';
-    let inString = false;
-    let escaped = false;
-    for (const ch of text) {
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-          out += ch;
-          continue;
-        }
-        if (ch === '\\') {
-          escaped = true;
-          out += ch;
-          continue;
-        }
-        if (ch === '"') {
-          inString = false;
-          out += ch;
-          continue;
-        }
-        if (ch === '\n') {
-          out += '\\n';
-          continue;
-        }
-        if (ch === '\r') {
-          continue;
-        }
-        if (ch === '\t') {
-          out += '\\t';
-          continue;
-        }
-        out += ch;
-        continue;
-      }
-      if (ch === '"') {
-        inString = true;
-      }
-      out += ch;
-    }
-    return out.replace(/,\s*([}\]])/g, '$1');
   }
 
   /**
@@ -577,8 +554,9 @@ export class VideoScriptService {
     title?: unknown;
     scenes?: unknown[];
   } {
-    const parsed = this.parseModelJson<{ title?: unknown; scenes?: unknown[] }>(
+    const parsed = parseModelJson<{ title?: unknown; scenes?: unknown[] }>(
       content,
+      this.logger,
     );
     if (!parsed || !Array.isArray(parsed.scenes)) {
       throw new Error('LLM 返回 JSON 缺少 scenes 数组');

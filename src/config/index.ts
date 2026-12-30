@@ -1,8 +1,52 @@
 import * as dotenv from 'dotenv';
+import * as os from 'os';
+import * as path from 'path';
 dotenv.config();
+
+const parsePositiveFloat = (
+  raw: string | undefined,
+  fallback: number,
+): number => {
+  if (raw === undefined || raw.trim() === '') {
+    return fallback;
+  }
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+const normalizeTtsProvider = (
+  raw: string | undefined,
+): 'kokoro' | 'edge_tts' => {
+  const value = (raw || 'kokoro').trim().toLowerCase();
+  if (value === 'kokoro') {
+    return 'kokoro';
+  }
+  if (value === 'edge_tts' || value === 'edge-tts' || value === 'edge') {
+    return 'edge_tts';
+  }
+  throw new Error(
+    `不支持的 VIDEO_TTS_PROVIDER="${raw}"，可选值：kokoro / edge_tts`,
+  );
+};
 
 export default () => {
   const nodeEnv: string = process.env.NODE_ENV || 'local';
+  const ttsProvider = normalizeTtsProvider(process.env.VIDEO_TTS_PROVIDER);
+  const kokoroCacheRoot = path.join(os.homedir(), '.cache', 'kokoro');
+  const videoVoice =
+    ttsProvider === 'kokoro'
+      ? process.env.VIDEO_KOKORO_VOICE || process.env.VIDEO_VOICE || 'zf_044'
+      : process.env.VIDEO_EDGE_VOICE ||
+        process.env.VIDEO_VOICE ||
+        'zh-CN-XiaoxiaoNeural';
+  const videoFallbackVoice =
+    ttsProvider === 'kokoro'
+      ? process.env.VIDEO_KOKORO_FALLBACK_VOICE ||
+        process.env.VIDEO_FALLBACK_VOICE ||
+        'zf_001'
+      : process.env.VIDEO_EDGE_FALLBACK_VOICE ||
+        process.env.VIDEO_FALLBACK_VOICE ||
+        'zh-CN-XiaoyiNeural';
 
   const feUrl = process.env.FE_URL;
   return {
@@ -64,9 +108,20 @@ export default () => {
     },
     video: {
       python: process.env.VIDEO_PYTHON || 'python',
-      voice: process.env.VIDEO_VOICE || 'zh-CN-XiaohanNeural',
-      fallbackVoice: process.env.VIDEO_FALLBACK_VOICE || 'zh-CN-XiaoyiNeural',
+      ttsProvider,
+      voice: videoVoice,
+      fallbackVoice: videoFallbackVoice,
       rate: process.env.VIDEO_TTS_RATE || '+0%',
+      kokoroPython:
+        process.env.VIDEO_KOKORO_PYTHON || process.env.VIDEO_PYTHON || 'python',
+      kokoroDepsPath:
+        process.env.VIDEO_KOKORO_DEPS_PATH ||
+        path.join(kokoroCacheRoot, 'deps'),
+      kokoroModelDir:
+        process.env.VIDEO_KOKORO_MODEL_DIR ||
+        path.join(kokoroCacheRoot, 'Kokoro-82M-v1.1-zh'),
+      kokoroDevice: process.env.VIDEO_KOKORO_DEVICE || 'cpu',
+      kokoroSpeed: parsePositiveFloat(process.env.VIDEO_KOKORO_SPEED, 1),
       chromiumExecutable: process.env.VIDEO_CHROMIUM_EXECUTABLE,
       headless: process.env.VIDEO_HEADLESS !== 'false',
       sceneDelayMs: parseInt(process.env.VIDEO_SCENE_DELAY_MS, 10) || 800,
@@ -74,6 +129,17 @@ export default () => {
       subtitleTailMs: parseInt(process.env.VIDEO_SUBTITLE_TAIL_MS, 10) || 150,
       modelType: process.env.VIDEO_MODEL_TYPE || 'flash',
       frameTheme: process.env.VIDEO_FRAME_THEME || 'hn-newsprint',
+      bgmPath: process.env.VIDEO_BGM_PATH || 'assets/audio/news-bgm.mp3',
+      bgmVolume:
+        process.env.VIDEO_BGM_VOLUME !== undefined &&
+        Number.isFinite(Number(process.env.VIDEO_BGM_VOLUME))
+          ? Number(process.env.VIDEO_BGM_VOLUME)
+          : 0.17,
+      voiceVolume:
+        process.env.VIDEO_VOICE_VOLUME !== undefined &&
+        Number.isFinite(Number(process.env.VIDEO_VOICE_VOLUME))
+          ? Number(process.env.VIDEO_VOICE_VOLUME)
+          : 0.75,
     },
     HTTPS_PROXY: process.env.HTTPS_PROXY,
   };

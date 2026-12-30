@@ -104,10 +104,31 @@ export interface VideoMeta {
   duration: number;
   sceneCount: number;
   sourceCount: number;
+  /** 配音提供方：kokoro / edge_tts */
+  ttsProvider?: string;
   voice: string;
   elapsedMs: number;
   /** 全流程 AI token 用量汇总，未使用 AI 接口时缺省 */
   tokenUsage?: TokenUsageSummary;
+  /** P7 产出的 B站投稿信息文件路径 */
+  bilibiliPath?: string;
+  /** P8 产出的 B站封面文件路径 */
+  bilibiliCoverPath?: string;
+}
+
+/** P7 产出的 B站投稿信息（写入 bilibili.json） */
+export interface BilibiliVideoInfo {
+  date: string;
+  /** B站标题（≤80 字） */
+  title: string;
+  /** 视频简介（≤2000 字） */
+  desc: string;
+  /** 一级分区 */
+  分区: string;
+  /** 二级分区 */
+  二级分区: string;
+  /** 标签（≤10 个，每个 ≤20 字） */
+  标签: string[];
 }
 
 /** 场景音频结束后追加的呼吸停顿（秒），画面与字幕共用 */
@@ -118,3 +139,12 @@ export const SUBTITLE_FILE_NAME = 'subtitles.srt';
 
 /** 全局字幕纯文本文件名（与 subtitles.srt 同源，便于逐行对比） */
 export const SUBTITLE_TEXT_FILE_NAME = 'subtitles.txt';
+
+/** B站投稿信息文件名（Markdown 格式，位于视频工作目录） */
+export const BILIBILI_FILE_NAME = 'bilibili.md';
+
+/** B站封面文件名（位于视频工作目录） */
+export const BILIBILI_COVER_FILE_NAME = 'bilibili-cover.png';
+
+/** B站封面 HTML 源文件名（调试用，位于视频工作目录） */
+export const BILIBILI_COVER_HTML_FILE_NAME = 'bilibili-cover.html';

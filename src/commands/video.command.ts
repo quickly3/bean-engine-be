@@ -26,8 +26,8 @@ export class VideoDailyCommand extends CommandRunner {
         // # 从配音阶段开始，跑后续 配音 → 画面截图 → 封面 → 合成质检
         // yarn cli video:daily --date 2026-12-17 --from audio
 
-        // # 也可以用阶段序号
-        // yarn cli video:daily --from 3
+        // # 也可以用阶段序号（此处 5 = audio，阶段依次为 dimensions/fetch/script/art/audio/frames/cover/compose）
+        // yarn cli video:daily --from 5
 
         // # Windows
         // npm run cli -- video:daily --date 2026-12-17 --from audio
@@ -38,6 +38,10 @@ export class VideoDailyCommand extends CommandRunner {
             options?.thinking,
             options?.from,
           );
+          break;
+        // yarn cli video:daily -c dimensions [--date 2026-12-27]
+        case 'dimensions':
+          await this.videoStageService.generateDimensions(options?.date);
           break;
         // yarn cli video:daily -c fetchRaw [--date 2026-12-01]
         case 'fetchRaw':
@@ -85,6 +89,14 @@ export class VideoDailyCommand extends CommandRunner {
         // yarn cli video:daily -c compose [--date 2026-12-01]
         case 'compose':
           await this.videoStageService.compose(options?.date);
+          break;
+        // yarn cli video:daily -c bilibili [--date 2026-12-01]
+        case 'bilibili':
+          await this.videoStageService.generateBilibiliDesc(options?.date);
+          break;
+        // yarn cli video:daily -c bilibiliCover [--date 2026-12-01]
+        case 'bilibiliCover':
+          await this.videoStageService.renderBilibiliCover(options?.date);
           break;
         case 'help':
           this.printRuntimeGuide();
@@ -137,7 +149,7 @@ export class VideoDailyCommand extends CommandRunner {
   @Option({
     flags: '-f, --from <stage>',
     description:
-      '全流程从指定阶段开始执行：fetch/script/art/audio/frames/cover/compose 或 1~7，默认从取数开始',
+      '全流程从指定阶段开始执行：dimensions/fetch/script/art/audio/frames/cover/compose/bilibili/bilibiliCover 或 1~10，默认从维度打分开始',
   })
   getFrom(val: string): string {
     return val;
@@ -160,6 +172,9 @@ export class VideoDailyCommand extends CommandRunner {
 
     console.log('');
     console.log('示例:');
+    console.log(
+      '  yarn cli video:daily -c dimensions --date 2026-12-27  # 补齐 2026-12-26 候选的 dimensions',
+    );
     console.log('  yarn cli video:daily -c fetch --date 2026-12-01');
     console.log('  yarn cli video:daily -c script --date 2026-12-01');
     console.log(
@@ -176,10 +191,16 @@ export class VideoDailyCommand extends CommandRunner {
     console.log('  yarn cli video:daily -c cover --date 2026-12-01');
     console.log('  yarn cli video:daily -c compose --date 2026-12-01');
     console.log(
+      '  yarn cli video:daily -c bilibili --date 2026-12-01  # 生成 B站投稿简介 Markdown',
+    );
+    console.log(
+      '  yarn cli video:daily -c bilibiliCover --date 2026-12-01  # 生成 B站投稿封面 PNG',
+    );
+    console.log(
       '  yarn cli video:daily --date 2026-12-01 --from audio  # 从配音阶段开始跑后续全流程',
     );
     console.log(
-      '  yarn cli video:daily --date 2026-12-01 --from 3  # 同上，按阶段序号',
+      '  yarn cli video:daily --date 2026-12-01 --from 5  # 同上，按阶段序号',
     );
     console.log(
       '  yarn cli video:daily --date 2026-12-01 --thinking  # 全流程 + thinking 模式',
@@ -193,6 +214,11 @@ export class VideoDailyCommand extends CommandRunner {
         name: 'all',
         description:
           '执行全流程（默认行为，不传 -c 时等价），可通过 --date 指定日期',
+      },
+      {
+        name: 'dimensions',
+        description:
+          'P0 维度打分：为指定视频日期对应候选（前一天）补齐缺失 dimensions，已有完整维度跳过不重复生成',
       },
       {
         name: 'fetchRaw',
@@ -234,6 +260,16 @@ export class VideoDailyCommand extends CommandRunner {
       {
         name: 'compose',
         description: 'P5/P6 合成质检：复用已有截图、配音、字幕合成成片并质检',
+      },
+      {
+        name: 'bilibili',
+        description:
+          'P7 B站简介：依据剧本与新闻摘要生成 bilibili.md（标题、简介、分区、标签）',
+      },
+      {
+        name: 'bilibiliCover',
+        description:
+          'P8 B站封面：AI 生成封面文案并渲染 bilibili-cover.png（1920×1080）',
       },
       {
         name: 'help',

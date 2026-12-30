@@ -1,0 +1,375 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 2820" font-family="'Segoe UI','Microsoft YaHei','PingFang SC',sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b3a894"/>
+    </marker>
+  </defs>
+  <rect width="980" height="2820" fill="#faf6f0"/>
+  <text x="490" y="52" text-anchor="middle" font-size="26" font-weight="700" fill="#ff6600">Hacknews AI 日报 · 视频生成流程图
+  </text>
+  <text x="490" y="82" text-anchor="middle" font-size="14" fill="#8a8378">上游：定时采集 → 摘要打分（P0 之前） · 流水线入口：npm run cli -- video:daily（P0~P8 全流程） · 权威文档：ai-daily-report-video-pipeline.md
+  </text>
+  <!-- ===== 上游 · 数据采集与摘要打分 ===== -->
+  <text x="60" y="124" font-size="15" font-weight="700" fill="#3f9d7a">上游 · P0 之前：数据采集与摘要打分（每日定时任务）
+  </text>
+  <g transform="translate(60,140)">
+    <rect width="620" height="66" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+    <rect width="6" height="66" rx="3" fill="#3f9d7a"/>
+    <text x="16" y="27" font-size="14" font-weight="700" fill="#2d2a26">抓取 Hacker News 新故事（getNewStories2）
+    </text>
+    <text x="16" y="50" font-size="12.5" fill="#6b645a">从 HN 数据源抓取新故事，解析 hostname 写入 domain，入库 HackNews 表
+    </text>
+  </g>
+  <line x1="370" y1="206" x2="370" y2="228" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(60,232)">
+    <rect width="620" height="66" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+    <rect width="6" height="66" rx="3" fill="#3f9d7a"/>
+    <text x="16" y="27" font-size="14" font-weight="700" fill="#2d2a26">标题批量翻译（transRecords）＋ AI 分类（cateRecords）
+    </text>
+    <text x="16" y="50" font-size="12.5" fill="#6b645a">title_cn 批量翻译写回；AI 分类打标（AI 应用类等），作为日报候选范围
+    </text>
+  </g>
+  <line x1="370" y1="298" x2="370" y2="320" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(60,324)">
+    <rect width="620" height="88" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+    <rect width="6" height="88" rx="3" fill="#3f9d7a"/>
+    <text x="16" y="27" font-size="14" font-weight="700" fill="#2d2a26">摘要队列（HackNewsSummaryQueueService）
+    </text>
+    <text x="16" y="50" font-size="12.5" fill="#6b645a">AI 应用类新闻入队，逐条 fetchContentAndSummarize：抓取原文正文并保存 content
+    </text>
+    <text x="16" y="72" font-size="12.5" fill="#6b645a">正文抓取失败时用 DeepSeek 搜索补全摘要素材，不直接丢弃
+    </text>
+  </g>
+  <line x1="370" y1="412" x2="370" y2="434" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(60,438)">
+    <rect width="620" height="110" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+    <rect width="6" height="110" rx="3" fill="#3f9d7a"/>
+    <text x="16" y="27" font-size="14" font-weight="700" fill="#2d2a26">LLM 单次合并调用：中文摘要 ＋ 六维打分
+    </text>
+    <text x="16" y="50" font-size="12.5" fill="#6b645a">SUMMARIZE_CONTENT_WITH_SELECTION_PROMPT：标题 ＋ 正文（截断 3 万字）一次生成
+    </text>
+    <text x="16" y="72" font-size="12.5" fill="#6b645a">summary_cn 中文摘要 ＋ 六维评分（impact/novelty/handsOn/buzz/story/chinaRelevance）
+    </text>
+    <text x="16" y="94" font-size="12.5" fill="#6b645a">输出 JSON 直接解析失败时修复裸换行/尾逗号，仍失败按字段抢救摘要与打分子对象
+    </text>
+  </g>
+  <line x1="370" y1="548" x2="370" y2="570" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(60,574)">
+    <rect width="620" height="110" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+    <rect width="6" height="110" rx="3" fill="#3f9d7a"/>
+    <text x="16" y="27" font-size="14" font-weight="700" fill="#2d2a26">落库
+    </text>
+    <text x="16" y="50" font-size="12.5" fill="#6b645a">summary_cn 写回 HackNews 表（P1 取数的数据来源）
+    </text>
+    <text x="16" y="72" font-size="12.5" fill="#6b645a">打分 create-only 写入 hack_news_video_analysis（totalScore ＋ dimensions）
+    </text>
+    <text x="16" y="94" font-size="12.5" fill="#6b645a">打分缺失或抢救失败 → 摘要照常落库，缺的 dimensions 留给 P0 兜底补齐
+    </text>
+  </g>
+  <g transform="translate(710,596)">
+    <rect width="230" height="66" rx="8" fill="#eef7f2" stroke="#3f9d7a" stroke-opacity="0.4"/>
+    <text x="115" y="27" text-anchor="middle" font-size="12" fill="#2e7d5f">HackNews.summary_cn
+    </text>
+    <text x="115" y="48" text-anchor="middle" font-size="11" fill="#8a8378">hack_news_video_analysis 打分
+    </text>
+  </g>
+  <line x1="370" y1="684" x2="370" y2="706" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(60,710)">
+    <rect width="620" height="88" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+    <rect width="6" height="88" rx="3" fill="#3f9d7a"/>
+    <text x="16" y="27" font-size="14" font-weight="700" fill="#2d2a26">交互选题（前端，可选）
+    </text>
+    <text x="16" y="50" font-size="12.5" fill="#6b645a">选题页面按总分排序展示候选，人工勾选终选（selected = true，上限 15 条）
+    </text>
+    <text x="16" y="72" font-size="12.5" fill="#6b645a">无终选名单时不影响流水线：P1.5 自动按 totalScore ≥ 70 筛选
+    </text>
+  </g>
+  <line x1="370" y1="798" x2="370" y2="846" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(0,700)">
+  <!-- ===== CLI 入口 ===== -->
+    <g transform="translate(60,120)">
+      <rect width="620" height="66" rx="10" fill="#2d2a26"/>
+      <text x="310" y="28" text-anchor="middle" font-size="15" font-weight="700" fill="#ffffff">CLI 入口　npm run cli -- video:daily
+      </text>
+      <text x="310" y="50" text-anchor="middle" font-size="12" fill="#c9c2b6">支持 -c 子命令分步调试 / --from 从指定阶段重跑（复用已有产物）/ --thinking（默认开启）
+      </text>
+    </g>
+    <line x1="370" y1="186" x2="370" y2="232" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+    <!-- ===== P0 维度打分 ===== -->
+      <g transform="translate(60,240)">
+        <rect width="620" height="118" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+        <rect width="6" height="118" rx="3" fill="#4a7fb5"/>
+        <rect x="16" y="14" width="42" height="24" rx="12" fill="#4a7fb5"/>
+        <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P0
+        </text>
+        <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">维度打分（dimensions）
+        </text>
+        <text x="16" y="58" font-size="12.5" fill="#6b645a">候选口径：昨日整天、AI 应用类、summary_cn 非空（与 P1 一致）
+        </text>
+        <text x="16" y="80" font-size="12.5" fill="#6b645a">摘要阶段已合并打分，此处仅为缺失条目补齐六维评分
+        </text>
+        <text x="16" y="102" font-size="12.5" fill="#6b645a">固定 flash + thinking 关闭；失败不阻塞后续阶段
+        </text>
+      </g>
+      <g transform="translate(710,272)">
+        <rect width="230" height="54" rx="8" fill="#eef3f8" stroke="#4a7fb5" stroke-opacity="0.4"/>
+        <text x="115" y="23" text-anchor="middle" font-size="12" fill="#3d6a96">数据库分析记录
+        </text>
+        <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（六维 dimensions + totalScore）
+        </text>
+      </g>
+      <line x1="370" y1="358" x2="370" y2="380" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+      <!-- ===== P1 取数 ===== -->
+        <g transform="translate(60,388)">
+          <rect width="620" height="118" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+          <rect width="6" height="118" rx="3" fill="#ff6600"/>
+          <rect x="16" y="14" width="42" height="24" rx="12" fill="#ff6600"/>
+          <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P1
+          </text>
+          <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">取数（fetch）
+          </text>
+          <text x="16" y="58" font-size="12.5" fill="#6b645a">HackNews 表：summary_cn 非空 ＋ AI_APPLICATION ＋ 昨日整天
+          </text>
+          <text x="16" y="80" font-size="12.5" fill="#6b645a">命中不足 3 条直接报错（不用旧数据凑数）；score 倒序取 top3
+          </text>
+          <text x="16" y="102" font-size="12.5" fill="#6b645a">P1.5 筛选：人工终选优先（selected ≥3 条直接采用），否则维度分筛选
+          </text>
+        </g>
+        <g transform="translate(710,420)">
+          <rect width="230" height="54" rx="8" fill="#fff3ea" stroke="#ff6600" stroke-opacity="0.4"/>
+          <text x="115" y="23" text-anchor="middle" font-size="12" fill="#c25400">raw.json
+          </text>
+          <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（date / total / items / top）
+          </text>
+        </g>
+        <line x1="370" y1="506" x2="370" y2="528" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+        <!-- ===== P1.5 筛选规则 ===== -->
+          <g transform="translate(60,536)">
+            <rect width="620" height="96" rx="10" fill="#fff3ea" stroke="#ff6600" stroke-dasharray="5 4"/>
+            <rect width="6" height="96" rx="3" fill="#ff8c3a"/>
+            <rect x="16" y="14" width="56" height="24" rx="12" fill="#ff8c3a"/>
+            <text x="44" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P1.5
+            </text>
+            <text x="84" y="32" font-size="16" font-weight="700" fill="#2d2a26">筛选规则
+            </text>
+            <text x="16" y="58" font-size="12.5" fill="#6b645a">维度分自动筛选：查昨日 totalScore，保留 ≥70 分并按总分降序，纯数据库查询不调 LLM
+            </text>
+            <text x="16" y="80" font-size="12.5" fill="#6b645a">最多 15 条；查询失败或结果不足 3 条 → 回退取前 15 条全量
+            </text>
+          </g>
+          <line x1="370" y1="632" x2="370" y2="676" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+          <!-- ===== P2 剧本改写 ===== -->
+            <g transform="translate(60,684)">
+              <rect width="620" height="130" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+              <rect width="6" height="130" rx="3" fill="#7b52ab"/>
+              <rect x="16" y="14" width="42" height="24" rx="12" fill="#7b52ab"/>
+              <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P2
+              </text>
+              <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">剧本改写（script）
+              </text>
+              <text x="16" y="58" font-size="12.5" fill="#6b645a">摘要截断 2400 字（按码点安全切分）；最多 4 次生成-校验闭环
+              </text>
+              <text x="16" y="80" font-size="12.5" fill="#6b645a">硬校验：禁代词指代、narration ≤70 字、heading 不重复、bullets 条数
+              </text>
+              <text x="16" y="102" font-size="12.5" fill="#6b645a">结构：片头 → 每新闻一场景（article/stat/quote/compare/timeline/steps
+              </text>
+              <text x="16" y="122" font-size="12.5" fill="#6b645a">/flash/bento/metrics/factsheet/checklist）→ 趋势总结 1~2 → 片尾
+              </text>
+            </g>
+            <g transform="translate(710,722)">
+              <rect width="230" height="54" rx="8" fill="#f3eff9" stroke="#7b52ab" stroke-opacity="0.4"/>
+              <text x="115" y="23" text-anchor="middle" font-size="12" fill="#5d3d84">script.json
+              </text>
+              <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（title + scenes[]，narration＋bullets）
+              </text>
+            </g>
+            <line x1="370" y1="814" x2="370" y2="838" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+            <!-- ===== P4 页面画面 art ===== -->
+              <g transform="translate(60,846)">
+                <rect width="620" height="96" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                <rect width="6" height="96" rx="3" fill="#e5a823"/>
+                <rect x="16" y="14" width="42" height="24" rx="12" fill="#e5a823"/>
+                <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P4
+                </text>
+                <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">页面画面（art）
+                </text>
+                <text x="16" y="58" font-size="12.5" fill="#6b645a">AI 依据摘要生成各场景页面 HTML（hn-newsprint 主题）
+                </text>
+                <text x="16" y="80" font-size="12.5" fill="#6b645a">禁止内联 font-size 小于 26px；不渲染 narration，仅画面元素
+                </text>
+              </g>
+              <g transform="translate(710,868)">
+                <rect width="230" height="54" rx="8" fill="#fdf6e7" stroke="#e5a823" stroke-opacity="0.4"/>
+                <text x="115" y="23" text-anchor="middle" font-size="12" fill="#9c6f0d">scene-html/*.html
+                </text>
+                <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（frames 渲染时自动复用）
+                </text>
+              </g>
+              <line x1="370" y1="942" x2="370" y2="968" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+              <!-- ===== P3 配音与字幕 ===== -->
+                <g transform="translate(60,976)">
+                  <rect width="620" height="142" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                  <rect width="6" height="142" rx="3" fill="#17a398"/>
+                  <rect x="16" y="14" width="42" height="24" rx="12" fill="#17a398"/>
+                  <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P3
+                  </text>
+                  <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">配音与字幕（audio）
+                  </text>
+                  <text x="16" y="58" font-size="12.5" fill="#6b645a">双提供方 VIDEO_TTS_PROVIDER：kokoro（默认 zf_044）/ edge_tts（晓晓）
+                  </text>
+                  <text x="16" y="80" font-size="12.5" fill="#6b645a">kokoro 无词级时间戳 → 比例分配；edge_tts 词级对齐优先，失败回退
+                  </text>
+                  <text x="16" y="102" font-size="12.5" fill="#6b645a">AI 字幕切分（≤16 字/条，与配音并发），校验不过回退规则切分
+                  </text>
+                  <text x="16" y="124" font-size="12.5" fill="#6b645a">主音色重试 3 次后切备选音色；场景间停顿 0.3s
+                  </text>
+                </g>
+                <g transform="translate(710,1020)">
+                  <rect width="230" height="54" rx="8" fill="#e8f6f4" stroke="#17a398" stroke-opacity="0.4"/>
+                  <text x="115" y="23" text-anchor="middle" font-size="12" fill="#0e7268">audio/{id}.mp3 ＋ {id}.srt
+                  </text>
+                  <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">＋ subtitles.srt（全局时间轴）
+                  </text>
+                </g>
+                <line x1="370" y1="1118" x2="370" y2="1140" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+                <!-- ===== P4 画面截图 frames ===== -->
+                  <g transform="translate(60,1148)">
+                    <rect width="620" height="104" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                    <rect width="6" height="104" rx="3" fill="#e5a823"/>
+                    <rect x="16" y="14" width="42" height="24" rx="12" fill="#e5a823"/>
+                    <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P4
+                    </text>
+                    <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">画面截图（frames）
+                    </text>
+                    <text x="16" y="58" font-size="12.5" fill="#6b645a">Playwright Chromium 1920×1080 截图；等待字体就绪 ＋ __fitStage 自适应
+                    </text>
+                    <text x="16" y="80" font-size="12.5" fill="#6b645a">并发渲染（video.concurrency，默认 4）
+                    </text>
+                  </g>
+                  <g transform="translate(710,1174)">
+                    <rect width="230" height="54" rx="8" fill="#fdf6e7" stroke="#e5a823" stroke-opacity="0.4"/>
+                    <text x="115" y="23" text-anchor="middle" font-size="12" fill="#9c6f0d">frames/{id}.png
+                    </text>
+                    <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（每场景一张静态图）
+                    </text>
+                  </g>
+                  <line x1="370" y1="1252" x2="370" y2="1278" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+                  <!-- ===== P4 封面 ===== -->
+                    <g transform="translate(60,1286)">
+                      <rect width="620" height="72" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                      <rect width="6" height="72" rx="3" fill="#e5a823"/>
+                      <rect x="16" y="14" width="42" height="24" rx="12" fill="#e5a823"/>
+                      <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P4
+                      </text>
+                      <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">封面（cover）
+                      </text>
+                      <text x="16" y="58" font-size="12.5" fill="#6b645a">渲染视频封面：标题 ＋ 日期 ＋ 场景数
+                      </text>
+                    </g>
+                    <g transform="translate(710,1295)">
+                      <rect width="230" height="54" rx="8" fill="#fdf6e7" stroke="#e5a823" stroke-opacity="0.4"/>
+                      <text x="115" y="23" text-anchor="middle" font-size="12" fill="#9c6f0d">cover.png
+                      </text>
+                      <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（视频封面 1920×1080）
+                      </text>
+                    </g>
+                    <line x1="370" y1="1358" x2="370" y2="1384" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+                    <!-- ===== P5/P6 合成与质检 ===== -->
+                      <g transform="translate(60,1392)">
+                        <rect width="620" height="142" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                        <rect width="6" height="142" rx="3" fill="#c23b67"/>
+                        <rect x="16" y="14" width="52" height="24" rx="12" fill="#c23b67"/>
+                        <text x="42" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P5/6
+                        </text>
+                        <text x="80" y="32" font-size="16" font-weight="700" fill="#2d2a26">合成与质检（compose）
+                        </text>
+                        <text x="16" y="58" font-size="12.5" fill="#6b645a">逐场景：静态图 @30fps ＋ 配音 ＋ 0.3s 停顿，烧录单行字幕 → segs/*.mp4
+                        </text>
+                        <text x="16" y="80" font-size="12.5" fill="#6b645a">拼接 merged.mp4 → BGM 循环铺满（柔化 EQ ＋ 人声侧链压低）
+                        </text>
+                        <text x="16" y="102" font-size="12.5" fill="#6b645a">人声 volume 0.75 ＋ loudnorm 统一 -16 LUFS；淡入 1.5s / 淡出 3s
+                        </text>
+                        <text x="16" y="124" font-size="12.5" fill="#6b645a">质检：文件存在 / 含音频流 / ≥30s；90~240s 区间外告警
+                        </text>
+                      </g>
+                      <g transform="translate(710,1436)">
+                        <rect width="230" height="54" rx="8" fill="#f9ecf1" stroke="#c23b67" stroke-opacity="0.4"/>
+                        <text x="115" y="23" text-anchor="middle" font-size="12" fill="#93284c">daily-report-{date}.mp4
+                        </text>
+                        <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（1920×1080 成片）
+                        </text>
+                      </g>
+                      <line x1="370" y1="1534" x2="370" y2="1560" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+                      <!-- ===== P7 B站简介 ===== -->
+                        <g transform="translate(60,1568)">
+                          <rect width="620" height="94" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                          <rect width="6" height="94" rx="3" fill="#3aa3dc"/>
+                          <rect x="16" y="14" width="42" height="24" rx="12" fill="#3aa3dc"/>
+                          <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P7
+                          </text>
+                          <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">B站简介（bilibili）
+                          </text>
+                          <text x="16" y="58" font-size="12.5" fill="#6b645a">依据剧本＋摘要生成投稿信息（标题/简介/分区/标签）
+                          </text>
+                          <text x="16" y="80" font-size="12.5" fill="#6b645a">逐场景真实时长累加换算章节时间码 MM:SS
+                          </text>
+                        </g>
+                        <g transform="translate(710,1588)">
+                          <rect width="230" height="54" rx="8" fill="#eaf5fb" stroke="#3aa3dc" stroke-opacity="0.4"/>
+                          <text x="115" y="23" text-anchor="middle" font-size="12" fill="#25779e">bilibili.md
+                          </text>
+                          <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（投稿信息 Markdown）
+                          </text>
+                        </g>
+                        <line x1="370" y1="1662" x2="370" y2="1688" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+                        <!-- ===== P8 B站封面 ===== -->
+                          <g transform="translate(60,1696)">
+                            <rect width="620" height="94" rx="10" fill="#ffffff" stroke="#e5dccb"/>
+                            <rect width="6" height="94" rx="3" fill="#3aa3dc"/>
+                            <rect x="16" y="14" width="42" height="24" rx="12" fill="#3aa3dc"/>
+                            <text x="37" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">P8
+                            </text>
+                            <text x="70" y="32" font-size="16" font-weight="700" fill="#2d2a26">B站封面（bilibiliCover）
+                            </text>
+                            <text x="16" y="58" font-size="12.5" fill="#6b645a">AI 生成封面文案并渲染投稿封面
+                            </text>
+                            <text x="16" y="80" font-size="12.5" fill="#6b645a">版式与视频封面统一（HN 橙品牌色）
+                            </text>
+                          </g>
+                          <g transform="translate(710,1716)">
+                            <rect width="230" height="54" rx="8" fill="#eaf5fb" stroke="#3aa3dc" stroke-opacity="0.4"/>
+                            <text x="115" y="23" text-anchor="middle" font-size="12" fill="#25779e">bilibili-cover.png
+                            </text>
+                            <text x="115" y="42" text-anchor="middle" font-size="11" fill="#8a8378">（投稿封面 1920×1080）
+                            </text>
+                          </g>
+                          <line x1="370" y1="1790" x2="370" y2="1816" stroke="#b3a894" stroke-width="2" marker-end="url(#arrow)"/>
+                          <!-- ===== 收尾 meta ===== -->
+                            <g transform="translate(60,1824)">
+                              <rect width="620" height="106" rx="10" fill="#2d2a26"/>
+                              <text x="16" y="30" font-size="15" font-weight="700" fill="#ff8c3a">收尾：meta.json ＋ Token 汇总
+                              </text>
+                              <text x="16" y="56" font-size="12.5" fill="#c9c2b6">写入 date / videoPath / duration / sceneCount / sourceCount
+                              </text>
+                              <text x="16" y="78" font-size="12.5" fill="#c9c2b6">ttsProvider / voice / elapsedMs / bilibiliPath / tokenUsage
+                              </text>
+                              <text x="16" y="96" font-size="12.5" fill="#c9c2b6">打印 token 用量汇总（调用次数与逐调用明细）
+                              </text>
+                            </g>
+                            <!-- ===== 底部说明 ===== -->
+                              <g transform="translate(60,1960)">
+                                <rect width="880" height="120" rx="10" fill="#fff" stroke="#e5dccb"/>
+                                <rect width="6" height="120" rx="3" fill="#ff6600"/>
+                                <text x="20" y="28" font-size="14" font-weight="700" fill="#2d2a26">流程通用规则
+                                </text>
+                                <text x="20" y="52" font-size="12.5" fill="#6b645a">· 每个阶段失败自动重试 1 次（withRetry），再失败整个流程退出
+                                </text>
+                                <text x="20" y="74" font-size="12.5" fill="#6b645a">· --from 可从任意阶段重跑，跳过的阶段直接复用工作目录已有产物（raw.json / script.json / scene-html / audio / frames）
+                                </text>
+                                <text x="20" y="96" font-size="12.5" fill="#6b645a">· 画面时长 = 音频真实时长 ＋ 0.3s 停顿（SCENE_PADDING_SECONDS），从源头避免音画不同步
+                                </text>
+                              </g>
+                              <text x="490" y="2808" text-anchor="middle" font-size="11" fill="#b3a894">来源：docs/ai-daily-report-video/ai-daily-report-video-pipeline.md · 生成于 2026-12-28
+                              </text>
+                            </g>
+                            </svg>

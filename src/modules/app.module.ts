@@ -42,6 +42,11 @@ import { HacknewsAgentService } from 'src/service/agent/hacknewsAgent.service';
 import { HackNewsSummaryQueueService } from 'src/service/hacknewsSummaryQueue.service';
 import { HackNewsSummaryQueueWorker } from 'src/service/hacknewsSummaryQueue.worker';
 import { HackNewsSummaryController } from 'src/controller/hacknews-summary.controller';
+import { HackNewsVideoSelectionController } from 'src/controller/hacknews-video-selection.controller';
+import { HackNewsVideoSelectionService } from 'src/service/hacknews/hackNewsVideoSelection.service';
+import { HackNewsScenePageService } from 'src/service/hacknews/hackNewsScenePage.service';
+import { HackNewsScenePageController } from 'src/controller/hacknews-scene-page.controller';
+import { VideoSceneHtmlService } from 'src/service/video/videoSceneHtml.service';
 import { AuthModule } from './auth.module';
 import { AuthController } from 'src/controller/auth.controller';
 
@@ -83,6 +88,8 @@ import { AuthController } from 'src/controller/auth.controller';
     WbgApiController,
     WbgQueryController,
     HackNewsSummaryController,
+    HackNewsVideoSelectionController,
+    HackNewsScenePageController,
     AuthController,
   ],
   providers: [
@@ -109,6 +116,9 @@ import { AuthController } from 'src/controller/auth.controller';
     HacknewsAgentService,
     HackNewsSummaryQueueService,
     HackNewsSummaryQueueWorker,
+    HackNewsVideoSelectionService,
+    HackNewsScenePageService,
+    VideoSceneHtmlService,
   ],
 })
 export class AppModule {}

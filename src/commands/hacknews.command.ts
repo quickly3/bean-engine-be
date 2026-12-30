@@ -70,6 +70,16 @@ export class HacknewsCommand extends CommandRunner {
         case 'backfillDomain':
           await this.backfillDomain();
           break;
+
+        // npm run cli -- hacknews -- -c crawlInitHacknews
+        case 'crawlInitHacknews':
+          await this.crawlInitHacknews();
+          break;
+        // npm run cli -- hacknews -- -c initHacknews
+        case 'initHacknews':
+          await this.initHacknews();
+          break;
+
         default:
           console.log(`未找到子命令: ${options.command}`);
           this.printRuntimeGuide();
@@ -323,5 +333,16 @@ export class HacknewsCommand extends CommandRunner {
     });
     console.log('\n========== Agent 最终结论 ==========');
     console.log(result.finalAnswer);
+  }
+
+  /**
+   * 初始化 HackerNews 数据库，抓取最新新闻入库，翻译为中文，完成分类打标
+   */
+  private async crawlInitHacknews() {
+    await this.hackerNewsService.crawlInitHacknews();
+  }
+
+  private async initHacknews() {
+    await this.hackerNewsService.initLastHacknews();
   }
 }

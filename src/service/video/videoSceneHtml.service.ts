@@ -123,8 +123,9 @@ export class VideoSceneHtmlService {
     return result;
   }
 
-  /** 单页生成：校验失败带反馈重试一次，仍失败返回 undefined（回退模板） */
-  private async generateOne(
+  /** 单页生成：校验失败带反馈重试一次，仍失败返回 undefined（回退模板）。
+   *  公开给单条新闻场景页接口（HackNewsScenePageService）复用校验与重试逻辑 */
+  async generateOne(
     scene: VideoScene,
     item: VideoSourceItem | undefined,
     date: string,
@@ -197,6 +198,17 @@ export class VideoSceneHtmlService {
     if (forbidden) {
       return [
         `出现了被禁止的内容：${[...new Set(forbidden)].join('、')}。只能输出纯排版 HTML，禁止脚本/样式标签/外链资源/绝对定位。`,
+      ];
+    }
+
+    // 字号可读性兜底：禁止通过内联小字号把过多内容硬塞进一页
+    const inlineFontSizes = [
+      ...body.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/gi),
+    ].map((match) => Number(match[1]));
+    const tooSmall = inlineFontSizes.filter((size) => size < 26);
+    if (tooSmall.length) {
+      return [
+        `出现了过小的内联字号：${[...new Set(tooSmall)].join('、')}px。正文不得小于 26px，请删掉内联 font-size 改用主题默认字号，或精简内容、改用 .two-col / .briefgrid 等双栏版式。`,
       ];
     }
 

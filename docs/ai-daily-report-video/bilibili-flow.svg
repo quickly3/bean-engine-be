@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 2460" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b3a894"/>
+    </marker>
+    <linearGradient id="bannerGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff6600"/>
+      <stop offset="1" stop-color="#ff8c3a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="2460" fill="#faf6f0"/>
+
+  <!-- ===== 头图横幅 ===== -->
+  <rect width="1080" height="300" fill="url(#bannerGrad)"/>
+  <text x="540" y="160" text-anchor="middle" font-size="64" font-weight="700" fill="#ffffff">AI 日报视频诞生记
+  </text>
+  <text x="540" y="235" text-anchor="middle" font-size="28" fill="#fff3e6">揭秘：每天一期的视频，是怎么从一条条新闻变出来的？
+  </text>
+
+  <line x1="540" y1="308" x2="540" y2="336" stroke="#b3a894" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <!-- ===== 第 1 步：抓新闻 ===== -->
+  <rect x="80" y="340" width="920" height="260" rx="24" fill="#eef3f8" stroke="#4a7fb5" stroke-opacity="0.35"/>
+  <circle cx="160" cy="410" r="40" fill="#4a7fb5"/>
+  <text x="160" y="422" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">1
+  </text>
+  <text x="230" y="402" font-size="36" font-weight="700" fill="#3d6a96">抓新闻 · 翻译分类
+  </text>
+  <text x="230" y="452" font-size="26" fill="#6b645a">每天定时抓取程序员社区 Hacker News 的最新资讯
+  </text>
+  <text x="230" y="490" font-size="26" fill="#6b645a">标题自动翻译成中文，AI 按话题打好分类标签
+  </text>
+  <text x="230" y="528" font-size="26" fill="#6b645a">挑出「AI 应用」类新闻，进入日报候选池
+  </text>
+  <line x1="540" y1="616" x2="540" y2="656" stroke="#b3a894" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <!-- ===== 第 2 步：读原文打分 ===== -->
+  <rect x="80" y="680" width="920" height="260" rx="24" fill="#eef7f2" stroke="#3f9d7a" stroke-opacity="0.35"/>
+  <circle cx="160" cy="750" r="40" fill="#3f9d7a"/>
+  <text x="160" y="762" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">2
+  </text>
+  <text x="230" y="742" font-size="36" font-weight="700" fill="#2e7d5f">读原文 · 摘要与打分
+  </text>
+  <text x="230" y="792" font-size="26" fill="#6b645a">AI 通读每条新闻的原文，写好中文摘要
+  </text>
+  <text x="230" y="830" font-size="26" fill="#6b645a">网页打不开时，用 DeepSeek 搜索补全资料
+  </text>
+  <text x="230" y="868" font-size="26" fill="#6b645a">按六项标准打分：冲击力、新奇度、上手价值
+  </text>
+  <text x="230" y="906" font-size="26" fill="#6b645a">话题性、故事性、与中国读者的相关度
+  </text>
+  <line x1="540" y1="956" x2="540" y2="996" stroke="#b3a894" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <!-- ===== 第 3 步：选题 ===== -->
+  <rect x="80" y="1020" width="920" height="260" rx="24" fill="#f3effa" stroke="#8a6fc4" stroke-opacity="0.35"/>
+  <circle cx="160" cy="1090" r="40" fill="#8a6fc4"/>
+  <text x="160" y="1102" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">3
+  </text>
+  <text x="230" y="1082" font-size="36" font-weight="700" fill="#6a55a0">做选题 · 只讲值得讲的
+  </text>
+  <text x="230" y="1132" font-size="26" fill="#6b645a">每条新闻算出 0~100 的综合吸引力总分
+  </text>
+  <text x="230" y="1170" font-size="26" fill="#6b645a">70 分以上才够格上镜，同题材只留讲得最透的一条
+  </text>
+  <text x="230" y="1208" font-size="26" fill="#6b645a">编辑也可以人工挑选，一期最多讲 15 条
+  </text>
+  <line x1="540" y1="1296" x2="540" y2="1336" stroke="#b3a894" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <!-- ===== 第 4 步：写口播稿 ===== -->
+  <rect x="80" y="1360" width="920" height="260" rx="24" fill="#fdf3e7" stroke="#d98a2b" stroke-opacity="0.35"/>
+  <circle cx="160" cy="1430" r="40" fill="#d98a2b"/>
+  <text x="160" y="1442" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">4
+  </text>
+  <text x="230" y="1422" font-size="36" font-weight="700" fill="#a96b1a">写口播稿 · 为耳朵写作
+  </text>
+  <text x="230" y="1472" font-size="26" fill="#6b645a">AI 把新闻改写成适合「念出来」的口语稿
+  </text>
+  <text x="230" y="1510" font-size="26" fill="#6b645a">一句话不超过 20 字，句句说清主语
+  </text>
+  <text x="230" y="1548" font-size="26" fill="#6b645a">严禁「它、这款、上面提到」等含糊指代
+  </text>
+  <text x="230" y="1586" font-size="26" fill="#6b645a">每条新闻全片只讲一次，不啰嗦不重复
+  </text>
+  <line x1="540" y1="1636" x2="540" y2="1676" stroke="#b3a894" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <!-- ===== 第 5 步：配音画面字幕 ===== -->
+  <rect x="80" y="1700" width="920" height="260" rx="24" fill="#faeef0" stroke="#c25a6d" stroke-opacity="0.35"/>
+  <circle cx="160" cy="1770" r="40" fill="#c25a6d"/>
+  <text x="160" y="1782" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">5
+  </text>
+  <text x="230" y="1762" font-size="36" font-weight="700" fill="#a34155">配音 · 画面 · 字幕
+  </text>
+  <text x="230" y="1812" font-size="26" fill="#6b645a">本地语音引擎合成中文配音，音色自然
+  </text>
+  <text x="230" y="1850" font-size="26" fill="#6b645a">AI 为每个场景设计一张图文页面并截图
+  </text>
+  <text x="230" y="1888" font-size="26" fill="#6b645a">字幕与配音逐字对齐，音画永不错位
+  </text>
+  <line x1="540" y1="1976" x2="540" y2="2016" stroke="#b3a894" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <!-- ===== 第 6 步：合成成片 ===== -->
+  <rect x="80" y="2040" width="920" height="260" rx="24" fill="#fff3ea" stroke="#ff6600" stroke-opacity="0.35"/>
+  <circle cx="160" cy="2110" r="40" fill="#ff6600"/>
+  <text x="160" y="2122" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">6
+  </text>
+  <text x="230" y="2102" font-size="36" font-weight="700" fill="#c25400">合成成片 · 质检出片
+  </text>
+  <text x="230" y="2152" font-size="26" fill="#6b645a">画面 ＋ 人声 ＋ 轻快背景音乐，合成完整视频
+  </text>
+  <text x="230" y="2190" font-size="26" fill="#6b645a">背景音乐自动压低音量，不抢人声
+  </text>
+  <text x="230" y="2228" font-size="26" fill="#6b645a">自动检查时长与音轨，配好封面和 B站简介
+  </text>
+
+  <!-- ===== 底部收尾 ===== -->
+  <text x="540" y="2380" text-anchor="middle" font-size="32" font-weight="700" fill="#ff6600">抓新闻 → 打分 → 选材 → 写稿 → 配音 → 成片，全程 AI 自动完成
+  </text>
+  <text x="540" y="2428" text-anchor="middle" font-size="22" fill="#8a8378">Hacknews AI 日报 · 每天几分钟，看懂 AI 圈
+  </text>
+</svg>

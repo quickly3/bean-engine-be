@@ -57,8 +57,6 @@ export class CronController {
   })
   async getNewStories() {
     if (process.env.NODE_ENV === 'location') return;
-    const ids = await this.hackerNewsService.getNewStories2();
-    await this.hackerNewsService.transRecords(ids);
-    await this.hackerNewsService.cateRecords(ids);
+    await this.hackerNewsService.crawlInitHacknews();
   }
 }

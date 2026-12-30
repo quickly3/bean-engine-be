@@ -29,7 +29,7 @@ export function renderSceneHtml(
 <style>${themeCss || ''}</style>
 </head>
 <body>
-<div class="stage">
+<div class="stage scene-${escapeHtml(scene.type)}">
   ${ghostNum}
   <div class="masthead">
     <div class="brand">Hacknews AI日报</div>
@@ -39,14 +39,19 @@ export function renderSceneHtml(
   ${chaptersHtml}
 </div>
 <script>
-/* 内容超出可用高度时整体等比缩小（如多行 bullets），保证不裁切 */
+/* 内容超出可用高度时先启用紧凑样式，仍放不下才整体等比缩小，尽量保住字号 */
 window.__fitStage = function () {
   var content = document.querySelector('.content');
   var fit = document.querySelector('.fit');
   if (!content || !fit) return;
+  fit.classList.remove('fit-compact');
   fit.style.transform = 'none';
-  var need = fit.offsetHeight;
   var avail = content.clientHeight;
+  var need = fit.offsetHeight;
+  if (need > avail && need > 0) {
+    fit.classList.add('fit-compact');
+    need = fit.offsetHeight;
+  }
   if (need > avail && need > 0) {
     var scale = avail / need;
     fit.style.transformOrigin = 'center center';
@@ -71,7 +76,7 @@ export function renderCoverHtml(
 <style>${themeCss || ''}</style>
 </head>
 <body>
-<div class="stage">
+<div class="stage scene-title">
   <div class="masthead">
     <div class="brand">Hacknews AI日报</div>
     <div class="mastmeta">${escapeHtml(date)}</div>
@@ -88,9 +93,14 @@ export function renderCoverHtml(
   var content = document.querySelector('.content');
   var fit = document.querySelector('.fit');
   if (!content || !fit) return;
+  fit.classList.remove('fit-compact');
   fit.style.transform = 'none';
-  var need = fit.offsetHeight;
   var avail = content.clientHeight;
+  var need = fit.offsetHeight;
+  if (need > avail && need > 0) {
+    fit.classList.add('fit-compact');
+    need = fit.offsetHeight;
+  }
   if (need > avail && need > 0) {
     var scale = avail / need;
     fit.style.transformOrigin = 'center center';
@@ -108,17 +118,20 @@ function renderBody(scene: VideoScene, date: string): string {
   switch (scene.type) {
     case 'title':
       return `
-    <div class="kicker">HACKNEWS AI DAILY</div>
-    <h1>${heading}</h1>
-    <div class="rule"></div>
-    <div class="sub">${escapeHtml(scene.subheading || date)}</div>`;
+    <div class="center">
+      <div class="kicker">HACKNEWS AI DAILY</div>
+      <h1>${heading}</h1>
+      <div class="rule"></div>
+      <div class="sub">${escapeHtml(scene.subheading || date)}</div>
+    </div>`;
 
     case 'bullets': {
       const compact = bullets.length > 6 ? ' compact' : '';
+      const twoCol = bullets.length > 5 ? ' two-col' : '';
       return `
     <h2>${heading}</h2>
     <div class="hairline"></div>
-    <ul class="rows${compact}" style="list-style:none">
+    <ul class="rows${compact}${twoCol}" style="list-style:none">
       ${bullets
         .map(
           (bullet, index) =>
@@ -128,13 +141,14 @@ function renderBody(scene: VideoScene, date: string): string {
     </ul>`;
     }
 
-    case 'list':
+    case 'list': {
+      const twoCol = bullets.length > 5 ? ' two-col' : '';
       return `
     <h2>${heading}</h2>
     <div class="hairline"></div>
     ${
       bullets.length
-        ? `<ul class="rows" style="list-style:none">${bullets
+        ? `<ul class="rows${twoCol}" style="list-style:none">${bullets
             .map(
               (bullet, index) =>
                 `<li class="row"><span class="rownum">${String(index + 1).padStart(2, '0')}</span><span class="rowtext">${escapeHtml(bullet)}</span></li>`,
@@ -142,11 +156,12 @@ function renderBody(scene: VideoScene, date: string): string {
             .join('')}</ul>`
         : ''
     }`;
+    }
 
     case 'article':
     case 'flash': {
       // 边听边读：新闻场景主内容在 bullets（画面要点），narration 仅以底部烧录字幕呈现；
-      // 双栏编号卡片排版，要点超过 6 条时收紧字号，配合 __fitStage 整体缩放保证不裁切
+      // 双栏编号卡片排版，要点超过 6 条时收紧字号，配合 __fitStage 紧凑模式保证不裁切
       const dense = bullets.length > 6 ? ' dense' : '';
       const cards = bullets.length
         ? `<div class="briefgrid${dense}">${bullets

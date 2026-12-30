@@ -8,8 +8,11 @@ import { VideoAudioService } from './videoAudio.service';
 import { VideoFrameService } from './videoFrame.service';
 import { VideoSceneHtmlService } from './videoSceneHtml.service';
 import { VideoComposeService } from './videoCompose.service';
+import { VideoBilibiliService } from './videoBilibili.service';
+import { HackNewsVideoSelectionService } from 'src/service/hacknews/hackNewsVideoSelection.service';
 import { probeDuration } from './utils/ffmpeg.util';
 import {
+  BILIBILI_FILE_NAME,
   SceneAudio,
   SceneFrame,
   SUBTITLE_FILE_NAME,
@@ -32,7 +35,25 @@ export class VideoStageService {
     private readonly frameService: VideoFrameService,
     private readonly sceneHtmlService: VideoSceneHtmlService,
     private readonly composeService: VideoComposeService,
+    private readonly bilibiliService: VideoBilibiliService,
+    private readonly videoSelectionService: HackNewsVideoSelectionService,
   ) {}
+
+  /** P0 维度打分：为候选新闻补齐缺失的 dimensions（已有完整维度直接跳过） */
+  async generateDimensions(date?: string): Promise<void> {
+    const day = date || moment().format('YYYY-MM-DD');
+    const reportDate =
+      this.videoSelectionService.getReportDateForVideoDate(day);
+    const result =
+      await this.videoSelectionService.analyzeCandidates(reportDate);
+
+    console.log(`\n视频日期: ${day}`);
+    console.log(`候选日期(reportDate): ${reportDate}`);
+    console.log(`候选新闻: ${result.total} 条`);
+    console.log(`已有 dimensions 跳过: ${result.skipped} 条`);
+    console.log(`本次生成 dimensions: ${result.analyzedNow} 条`);
+    console.log(`失败（下次运行会重试）: ${result.failed} 条`);
+  }
 
   /** 全流程（默认开启 thinking 模式）；from 可指定从某个阶段开始 */
   async runAll(date?: string, thinking = true, from?: string): Promise<void> {
@@ -44,6 +65,12 @@ export class VideoStageService {
     console.log(`视频时长: ${meta.duration.toFixed(1)}s`);
     console.log(`视频文件: ${meta.videoPath}`);
     console.log(`生成耗时: ${(meta.elapsedMs / 1000).toFixed(1)}s`);
+    if (meta.bilibiliPath) {
+      console.log(`B站简介: ${meta.bilibiliPath}`);
+    }
+    if (meta.bilibiliCoverPath) {
+      console.log(`B站封面: ${meta.bilibiliCoverPath}`);
+    }
     const usage = meta.tokenUsage;
     console.log(
       usage
@@ -228,6 +255,36 @@ export class VideoStageService {
     console.log(`\n视频日期: ${day}`);
     console.log(`视频时长: ${duration.toFixed(1)}s`);
     console.log(`视频文件: ${videoPath}`);
+  }
+
+  /** P7 B站简介：依据剧本与新闻摘要生成 bilibili.json（标题、简介、分区、标签） */
+  async generateBilibiliDesc(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = this.readScript(workdir);
+    const source = await this.loadSource(day, workdir);
+    const info = await this.bilibiliService.generateDesc(
+      script,
+      source,
+      workdir,
+    );
+
+    console.log(`\nB站简介完成（${day}）`);
+    console.log(`  标题: ${info.title}`);
+    console.log(`  分区: ${info.分区} / ${info.二级分区}`);
+    console.log(`  标签: ${info.标签.join('、')}`);
+    console.log(`文件路径: ${path.join(workdir, BILIBILI_FILE_NAME)}`);
+  }
+
+  /** P8 B站封面：LLM 生成封面文案并渲染 bilibili-cover.png（1920×1080） */
+  async renderBilibiliCover(date?: string): Promise<void> {
+    const { day, workdir } = this.prepareWorkdir(date);
+    const script = this.readScript(workdir);
+    const coverPath = await this.bilibiliService.generateCover(
+      script,
+      workdir,
+    );
+
+    console.log(`\nB站封面完成: ${coverPath}`);
   }
 
   private prepareWorkdir(date?: string): { day: string; workdir: string } {
