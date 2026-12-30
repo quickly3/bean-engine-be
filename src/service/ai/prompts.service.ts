@@ -22,6 +22,7 @@ export class PromptsService {
       const fileResp = readFileSync(file, { encoding: 'utf-8' });
       const lines = fileResp.split('\n');
 
+      // eslint-disable-next-line @typescript-eslint/no-for-in-array
       for (const i in lines) {
         if (parseInt(i) <= 1) {
           continue;
@@ -61,7 +62,7 @@ export class PromptsService {
         { index: { _index: 'article' } },
         doc,
       ]);
-      await this.elasticsearchService.bulk({ body });
+      await this.elasticsearchService.bulk({ operations: body });
     }
   }
 }

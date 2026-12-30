@@ -2,7 +2,7 @@ import { Client } from '@elastic/elasticsearch';
 import { ConfigService } from '@nestjs/config';
 import { chromium } from 'playwright-extra';
 import * as cheerio from 'cheerio';
-import  moment from 'moment';
+import moment from 'moment';
 
 export default class CsdnCrawler {
   private esClient: Client;
@@ -15,6 +15,7 @@ export default class CsdnCrawler {
   }
 
   async crawlHomePage() {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const stealth = require('puppeteer-extra-plugin-stealth')();
     chromium.use(stealth);
     const browser = await chromium.launch();
@@ -34,7 +35,7 @@ export default class CsdnCrawler {
           { index: { _index: 'article' } },
           doc,
         ]);
-        await this.esClient.bulk({ body: bulkBody });
+        await this.esClient.bulk({ operations: bulkBody });
       }
 
       return {
