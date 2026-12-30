@@ -36,21 +36,21 @@ export class CronController {
     await this.hackerNewsService.generateHackNewsDailyReportMd();
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM, {
-    disabled: DISABLE_CRON,
-  })
-  async esClear() {
-    if (process.env.NODE_ENV === 'location') return;
-    await this.searchService.esClearLast();
-  }
+  // @Cron(CronExpression.EVERY_DAY_AT_3AM, {
+  //   disabled: DISABLE_CRON,
+  // })
+  // async esClear() {
+  //   if (process.env.NODE_ENV === 'location') return;
+  //   await this.searchService.esClearLast();
+  // }
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM, {
-    disabled: DISABLE_CRON,
-  })
-  async rssCrawl() {
-    if (process.env.NODE_ENV === 'location') return;
-    await this.rssService.parseOpml();
-  }
+  // @Cron(CronExpression.EVERY_DAY_AT_3AM, {
+  //   disabled: DISABLE_CRON,
+  // })
+  // async rssCrawl() {
+  //   if (process.env.NODE_ENV === 'location') return;
+  //   await this.rssService.parseOpml();
+  // }
 
   @Cron(CronExpression.EVERY_HOUR, {
     disabled: DISABLE_CRON,

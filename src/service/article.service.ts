@@ -80,7 +80,7 @@ export class ArticleService {
 
       const response = await this.elasticsearchService.bulk({
         index: ES_INDEX.ARTICLE,
-        body: operations,
+        operations,
       });
 
       return response;
