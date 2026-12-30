@@ -306,7 +306,7 @@
 
 - **文案生成**：提示词 `VIDEO_BILIBILI_COVER_PROMPT`，输入剧本标题与新闻场景清单（heading + narration），输出 `{ headline, subline, tags }` JSON，解析复用 `parseModelJson` 容错；LLM 失败回退规则生成（主标题取第一条新闻 heading，副标题「日期 · 今日 N 条精选」，标签留空隐藏）。
 - **文案硬约束**（代码按码点截断）：主标题 ≤ 24 字符（汉字 8~16 为宜）、副标题 ≤ 24 字符、标签 ≤ 4 个且每个 ≤ 12 字符（自动拆分隔符、去重）。
-- **渲染**：固定模板 `bilibili-cover.template.ts`（1920×1080，16:9），沿用 hn-newsprint 视觉（暖白纸底、HN 橙锚点、纯无衬线、无斜体）：顶部品牌栏 + 日期胶囊、橙色 kicker、超大主标题（按字长分档 150/120/100px，超版面时 `__fitStage` 整体等比缩小）、橙色分隔条、副标题、亮点标签胶囊、右下「今日 N 条精选」徽标、右下角 AI 水印字。
+- **渲染**：固定模板 `bilibili-cover.template.ts`（1920×1080，16:9），沿用 hn-newsprint 视觉（暖白纸底、HN 橙锚点、纯无衬线、无斜体）。为适配 B站手机端按中央 4:3 区域自动裁剪封面，核心信息（品牌栏 + 日期胶囊、橙色 kicker、超大主标题（按字长分档 150/120/100px，超版面时 `__fitStage` 整体等比缩小）、橙色分隔条、副标题、亮点标签胶囊、右下「今日 N 条精选」徽标）全部落在中央 1440×1080 安全区内；左右各 240px 为纯装饰边距（竖排品牌文字、橙色竖条、AI 水印字），仅桌面 16:9 完整视图可见，手机端裁剪后自然消失。
 - 产物：`bilibili-cover.png`（投稿用）与 `bilibili-cover.html`（调试用源文件）；`meta.json` 记录 `bilibiliCoverPath`。
 - 渲染失败按阶段级重试 1 次，仍失败则整体退出（文案失败不阻塞，渲染失败阻塞）。
 - 单独调试：`yarn cli video:daily -c bilibiliCover --date <date>`（需已有 `script.json`）。

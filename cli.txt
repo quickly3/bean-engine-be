@@ -1,0 +1,3 @@
+yarn cli hacknews -c summarizeYesterdayAi
+
+yarn cli video:daily
