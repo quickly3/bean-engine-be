@@ -85,7 +85,7 @@ export default class OschinaCrawler {
       for (const item of items) {
         await this.esClient.index({
           index: 'oschina_projects',
-          body: item,
+          document: item,
         });
       }
     }
