@@ -171,8 +171,8 @@ vim ~/bean-engine-be/.env
 把 `DATABASE_URL` 改为（密码含 `!` `#` `&` 时需 URL 编码：`!`→`%21`、`#`→`%23`、`&`→`%26`）：
 
 ```bash
-# 示例: 密码 ***REDACTED*** 编码后为 ***REDACTED***
-DATABASE_URL="postgresql://postgres:***REDACTED***@localhost:5432/postgres?schema=public"
+# 示例: 密码 Abc!123#xyz&456 编码后为 Abc%21123%23xyz%26456 (请替换为你的真实密码)
+DATABASE_URL="postgresql://postgres:<URL编码后的密码>@localhost:5432/postgres?schema=public"
 ```
 
 > 数据将存到本机；如果仍要继续用原来的远程库（47.241.1.26），跳过第 8 步、保留原 `DATABASE_URL` 即可。
